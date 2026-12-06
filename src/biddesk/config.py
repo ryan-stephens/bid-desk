@@ -1,0 +1,35 @@
+"""Settings from environment variables. No secrets here: every Azure call uses an Entra token."""
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+DATA = Path(os.environ.get("BIDDESK_DATA", ROOT / "data"))
+
+
+@dataclass(frozen=True)
+class Settings:
+    mode: str = os.environ.get("BIDDESK_MODE", "replay")  # replay | live
+    openai_endpoint: str = os.environ.get("AZURE_OPENAI_ENDPOINT", "")
+    chat_model: str = os.environ.get("AZURE_OPENAI_CHAT_MODEL", "gpt-4.1-mini")
+    embed_model: str = os.environ.get("AZURE_OPENAI_EMBED_MODEL", "text-embedding-3-small")
+    search_endpoint: str = os.environ.get("SEARCH_ENDPOINT", "")
+    search_index: str = os.environ.get("SEARCH_INDEX", "specs")
+    key_vault_uri: str = os.environ.get("KEY_VAULT_URI", "")
+    sql_server: str = os.environ.get("SQL_SERVER", "")
+    sql_database: str = os.environ.get("SQL_DATABASE", "biddesk")
+    appinsights: str = os.environ.get("APPLICATIONINSIGHTS_CONNECTION_STRING", "")
+    # Comma-separated sign-in names allowed to run live mode (Easy Auth principal name).
+    live_users: tuple[str, ...] = tuple(u.strip().lower() for u in os.environ.get("LIVE_USERS", "").split(",") if u.strip())
+    max_agent_iterations: int = int(os.environ.get("MAX_AGENT_ITERATIONS", "12"))
+    max_function_calls: int = int(os.environ.get("MAX_FUNCTION_CALLS", "20"))
+
+
+settings = Settings()
+
+
+def credential():
+    """Managed identity in Azure (AZURE_CLIENT_ID selects the user-assigned one), az CLI on the laptop."""
+    from azure.identity import DefaultAzureCredential
+
+    return DefaultAzureCredential(exclude_interactive_browser_credential=True)

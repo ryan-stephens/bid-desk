@@ -1,0 +1,32 @@
+[project]
+name = "biddesk"
+version = "0.1.0"
+description = "Invitation-to-bid triage agent on Azure (synthetic field-services scenario)"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "agent-framework-core>=1.26,<2",
+  "agent-framework-openai>=1.18,<2",
+  "azure-identity>=1.19",
+  "azure-keyvault-secrets>=4.9",
+  "azure-search-documents>=11.6",
+  "azure-monitor-opentelemetry>=1.8.10,<2",
+  "mssql-python>=0.13",
+  "fastapi>=0.115",
+  "uvicorn[standard]>=0.32",
+  "pydantic>=2.9",
+  "python-dotenv>=1.0",
+]
+
+[dependency-groups]
+dev = ["pytest>=8", "pytest-asyncio>=0.24", "httpx>=0.27", "pypdf>=5"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/biddesk"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
