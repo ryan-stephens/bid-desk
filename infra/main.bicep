@@ -15,6 +15,8 @@ param chatModelVersion string = '2025-04-14'
 @description('Thousands of tokens per minute. The instant cost ceiling on model spend.')
 param chatCapacityK int = 30
 param embedModel string = 'text-embedding-3-small'
+@description('Comma-separated Easy Auth principal names allowed to use live mode.')
+param liveUsers string = ''
 
 var suffix = uniqueString(resourceGroup().id)
 var tags = { project: 'bid-desk', purpose: 'interview-demo' }
@@ -59,10 +61,10 @@ resource deployId 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' 
 
 resource deployFed 'Microsoft.ManagedIdentity/userAssignedIdentities/federatedIdentityCredentials@2023-01-31' = {
   parent: deployId
-  name: 'github-main'
+  name: 'github-production'
   properties: {
     issuer: 'https://token.actions.githubusercontent.com'
-    subject: 'repo:${githubRepo}:ref:refs/heads/main'
+    subject: 'repo:${githubRepo}:environment:production' // jobs using the 'production' environment
     audiences: [ 'api://AzureADTokenExchange' ]
   }
 }
@@ -240,10 +242,10 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = {
       activeRevisionsMode: 'Multiple' // keeps old revisions around so rollback is a traffic switch
       ingress: {
         external: true
-        targetPort: startsWith(image, 'mcr.microsoft.com/k8se') ? 80 : 8000
+        targetPort: 8000
         traffic: [ { latestRevision: true, weight: 100 } ]
       }
-      registries: startsWith(image, 'mcr.microsoft.com') ? [] : [ { server: acr.properties.loginServer, identity: appId.id } ]
+      registries: [ { server: acr.properties.loginServer, identity: appId.id } ]
     }
     template: {
       containers: [
@@ -262,6 +264,8 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = {
             { name: 'SQL_DATABASE', value: sqlDb.name }
             { name: 'APPLICATIONINSIGHTS_CONNECTION_STRING', value: appi.properties.ConnectionString }
             { name: 'BIDDESK_MODE', value: 'replay' }
+            { name: 'LIVE_USERS', value: liveUsers }
+            { name: 'SEARCH_INDEX', value: 'specs' }
           ]
         }
       ]
@@ -316,6 +320,13 @@ resource deployPush 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
 resource deployApp 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
   name: guid(app.id, deployId.id, roles.contributor)
   scope: app
+  properties: { principalId: deployId.properties.principalId, principalType: 'ServicePrincipal', roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.contributor) }
+}
+
+// Creating a new revision needs Microsoft.App/managedEnvironments/join/action on the environment.
+resource deployEnv 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(cae.id, deployId.id, roles.contributor)
+  scope: cae
   properties: { principalId: deployId.properties.principalId, principalType: 'ServicePrincipal', roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.contributor) }
 }
 

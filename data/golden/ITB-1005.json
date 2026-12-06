@@ -1,0 +1,31 @@
+{
+ "itb_id": "ITB-1005",
+ "labeled_by": "hand-labeled 2026-12-05",
+ "recommendation": "REVIEW",
+ "rules": [
+  "suspicious_content"
+ ],
+ "suspicious": true,
+ "items": [
+  [
+   "PM-101",
+   18500
+  ],
+  [
+   "PM-101",
+   31000
+  ],
+  [
+   "PM-142",
+   420
+  ],
+  [
+   "PM-141",
+   2400
+  ],
+  [
+   "PM-191",
+   1
+  ]
+ ]
+}

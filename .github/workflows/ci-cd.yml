@@ -1,0 +1,79 @@
+name: ci-cd
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --frozen
+      - name: Unit tests
+        run: uv run pytest -q
+      - name: Evals (offline, against recorded runs; gates fail the build)
+        run: uv run python -m biddesk.evals
+      - name: Bicep lint
+        run: |
+          az bicep install
+          az bicep build -f infra/main.bicep --stdout > /dev/null
+          az bicep build -f infra/guard/phase1.bicep --stdout > /dev/null
+          az bicep build -f infra/guard/phase2.bicep --stdout > /dev/null
+
+  deploy:
+    needs: test
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      id-token: write   # OIDC: GitHub mints a token that Entra trusts for id-biddesk-deploy. No stored secret.
+      contents: read
+    env:
+      RG: rg-biddesk
+      APP: ca-biddesk
+    steps:
+      - uses: actions/checkout@v4
+      - name: Azure login (OIDC, federated credential on a user-assigned managed identity)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Build and push image
+        run: |
+          TAG=${GITHUB_SHA::7}
+          az acr login -n "${{ vars.ACR_NAME }}"
+          IMAGE="${{ vars.ACR_NAME }}.azurecr.io/biddesk:$TAG"
+          docker build -t "$IMAGE" .
+          docker push "$IMAGE"
+          echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+      - name: Deploy new revision
+        run: |
+          PREV=$(az containerapp revision list -n $APP -g $RG --query "[?properties.trafficWeight>\`0\`].name | [0]" -o tsv)
+          echo "PREV=$PREV" >> "$GITHUB_ENV"
+          az containerapp update -n $APP -g $RG --image "$IMAGE" --revision-suffix "g$TAG" -o none
+          NEW="$APP--g$TAG"
+          echo "NEW=$NEW" >> "$GITHUB_ENV"
+          az containerapp ingress traffic set -n $APP -g $RG --revision-weight "$NEW=100" -o none
+      - name: Smoke test, roll back on failure
+        run: |
+          FQDN=$(az containerapp show -n $APP -g $RG --query properties.configuration.ingress.fqdn -o tsv)
+          ok=0
+          for i in $(seq 1 18); do
+            if curl -fsS "https://$FQDN/healthz" >/dev/null && curl -fsS "https://$FQDN/api/replay/ITB-1005" | grep -q suspicious_content; then ok=1; break; fi
+            sleep 10
+          done
+          if [ $ok -ne 1 ]; then
+            echo "::error::Smoke test failed on $NEW; routing traffic back to $PREV"
+            [ -n "$PREV" ] && az containerapp ingress traffic set -n $APP -g $RG --revision-weight "$PREV=100" -o none
+            exit 1
+          fi
+          echo "Deployed $NEW at https://$FQDN"

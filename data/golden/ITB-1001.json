@@ -1,0 +1,33 @@
+{
+ "itb_id": "ITB-1001",
+ "labeled_by": "hand-labeled 2026-12-05",
+ "recommendation": "BID",
+ "rules": [],
+ "suspicious": false,
+ "items": [
+  [
+   "PM-101",
+   46200
+  ],
+  [
+   "PM-102",
+   15800
+  ],
+  [
+   "PM-101",
+   30400
+  ],
+  [
+   "PM-142",
+   180
+  ],
+  [
+   "PM-151",
+   12
+  ],
+  [
+   "PM-191",
+   1
+  ]
+ ]
+}

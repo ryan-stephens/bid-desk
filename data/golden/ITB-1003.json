@@ -1,0 +1,36 @@
+{
+ "itb_id": "ITB-1003",
+ "labeled_by": "hand-labeled 2026-12-05",
+ "recommendation": "REVIEW",
+ "rules": [
+  "crew_capacity",
+  "dbe_goal"
+ ],
+ "suspicious": false,
+ "items": [
+  [
+   "PM-121",
+   64000
+  ],
+  [
+   "PM-112",
+   38000
+  ],
+  [
+   "PM-161",
+   1450
+  ],
+  [
+   "PM-171",
+   22000
+  ],
+  [
+   "PM-181",
+   30000
+  ],
+  [
+   "PM-191",
+   1
+  ]
+ ]
+}

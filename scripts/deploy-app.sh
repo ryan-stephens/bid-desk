@@ -22,7 +22,10 @@ done
 OP_ID=$("$AZ" ad signed-in-user show --query id -o tsv)
 OP_IP=$(curl -s https://api.ipify.org || true)
 PARAMS=(operatorObjectId="$OP_ID" operatorIp="$OP_IP")
+# Keep whatever image CI last deployed, so an infra redeploy never reverts the app to the placeholder.
+[ -z "$IMAGE" ] && IMAGE=$("$AZ" containerapp show -n ca-biddesk -g "$RG" --query "properties.template.containers[0].image" -o tsv 2>/dev/null || true)
 [ -n "$IMAGE" ] && PARAMS+=(image="$IMAGE")
+[ -n "${LIVE_USERS:-}" ] && PARAMS+=(liveUsers="$LIVE_USERS")
 
 "$AZ" deployment group create -g "$RG" -n biddesk-app -f infra/main.bicep -p "${PARAMS[@]}" \
   --query properties.outputs -o json > .deploy-outputs.json

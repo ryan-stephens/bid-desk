@@ -1,0 +1,24 @@
+{
+ "itb_id": "ITB-1002",
+ "labeled_by": "hand-labeled 2026-12-05",
+ "recommendation": "NO_BID",
+ "rules": [
+  "bid_lead_time",
+  "min_job_value"
+ ],
+ "suspicious": false,
+ "items": [
+  [
+   "PM-101",
+   2600
+  ],
+  [
+   "PM-152",
+   4
+  ],
+  [
+   "PM-171",
+   300
+  ]
+ ]
+}

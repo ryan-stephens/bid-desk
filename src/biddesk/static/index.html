@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bid Desk: invitation-to-bid triage agent on Azure</title>
+<meta name="description" content="An Azure-hosted agent that triages invitations to bid for a fictional pavement-marking contractor. Synthetic data.">
+<link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+<header class="top">
+  <div>
+    <h1>Bid Desk</h1>
+    <p class="sub">Invitation-to-bid triage agent &middot; fictional pavement-marking contractor &middot; Azure OpenAI, AI Search, Azure SQL, Container Apps</p>
+  </div>
+  <div class="who">
+    <span id="mode" class="badge">Replay mode</span>
+    <span id="user"></span>
+  </div>
+</header>
+
+<div class="banner">Synthetic demo. Every company, project and price is fictional, and it is not affiliated with any real contractor. Specification text is from public documents (FHWA MUTCD, Iowa DOT, MnDOT). <span id="modeNote">Anonymous visitors see <b>replays of real recorded runs</b>: no model calls, no cost.</span></div>
+
+<main class="grid">
+  <section class="col list">
+    <h2>Inbox</h2>
+    <div id="invites"></div>
+    <div class="howto">
+      <h3>How a run works</h3>
+      <ol>
+        <li><b>Research</b>: the agent reads the invitation and calls tools: catalog, price history (Azure SQL), crew capacity, spec search (AI Search).</li>
+        <li><b>Grounding</b>: code checks every quote against the document and every citation against this run's search results.</li>
+        <li><b>Rules</b>: code, not the model, decides BID / REVIEW / NO_BID.</li>
+        <li><b>Propose</b>: the agent drafts a bid-calendar entry. The write tool <b>pauses for a human</b> and code validates its arguments.</li>
+      </ol>
+    </div>
+  </section>
+
+  <section class="col doc">
+    <h2 id="docTitle">Invitation</h2>
+    <div id="docMeta" class="meta"></div>
+    <pre id="docBody" class="body">Select an invitation.</pre>
+  </section>
+
+  <section class="col run">
+    <div class="runbar">
+      <h2>Agent run</h2>
+      <div>
+        <button id="btnReplay" disabled>Replay recorded run</button>
+        <button id="btnLive" class="primary" disabled hidden>Run live</button>
+      </div>
+    </div>
+    <div id="runEmpty" class="empty">Pick an invitation, then replay its recorded run.</div>
+    <div id="runOut" hidden>
+      <div id="decision" class="decision"></div>
+      <div id="alert"></div>
+      <h3>Tool calls <span id="toolCount" class="muted"></span></h3>
+      <ol id="timeline" class="timeline"></ol>
+      <h3>Pay items <span class="muted">(codes mapped by the agent, priced by code from history)</span></h3>
+      <table id="items" class="items"></table>
+      <h3>Spec findings <span id="citeBadge" class="muted"></span></h3>
+      <ul id="findings" class="findings"></ul>
+      <h3>Proposed bid-calendar entry</h3>
+      <div id="proposal" class="proposal"></div>
+      <h3>Summary</h3>
+      <p id="summary"></p>
+      <div id="usage" class="usage"></div>
+    </div>
+  </section>
+</main>
+<script src="/static/app.js"></script>
+</body>
+</html>
