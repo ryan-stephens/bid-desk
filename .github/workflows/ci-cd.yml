@@ -77,3 +77,10 @@ jobs:
             exit 1
           fi
           echo "Deployed $NEW at https://$FQDN"
+      - name: Deactivate older revisions
+        # Each revision keeps its own replicas (and its own minReplicas), so a superseded revision
+        # left active can keep billing with no traffic. Reactivate one with `revision activate` to roll back.
+        run: |
+          for r in $(az containerapp revision list -n $APP -g $RG --query "[?properties.active && name!='$NEW'].name" -o tsv); do
+            az containerapp revision deactivate -n $APP -g $RG --revision "$r" -o none
+          done

@@ -36,6 +36,20 @@ jobs:
       - name: Set minimum replicas
         env:
           MIN: ${{ github.event_name == 'schedule' && '0' || inputs.min_replicas }}
+          APP: ca-biddesk
+          RG: rg-biddesk
+        # The app runs in multiple-revision mode with traffic pinned by name (see ci-cd.yml), and
+        # scale settings belong to a revision. So a scale change makes a new revision that gets no
+        # traffic until we move it there, and the old revision keeps its own replicas until deactivated.
         run: |
-          az containerapp update -n ca-biddesk -g rg-biddesk --min-replicas "$MIN" -o none
-          az containerapp show -n ca-biddesk -g rg-biddesk --query "properties.template.scale" -o json
+          az containerapp update -n $APP -g $RG --min-replicas "$MIN" -o none
+          NEW=$(az containerapp show -n $APP -g $RG --query properties.latestRevisionName -o tsv)
+          for i in $(seq 1 30); do
+            [ "$(az containerapp revision show -n $APP -g $RG --revision $NEW --query properties.healthState -o tsv)" = "Healthy" ] && break
+            sleep 10
+          done
+          az containerapp ingress traffic set -n $APP -g $RG --revision-weight "$NEW=100" -o none
+          for r in $(az containerapp revision list -n $APP -g $RG --query "[?properties.active && name!='$NEW'].name" -o tsv); do
+            az containerapp revision deactivate -n $APP -g $RG --revision "$r" -o none
+          done
+          az containerapp revision list -n $APP -g $RG --query "[?properties.active].{name:name,traffic:properties.trafficWeight,min:properties.template.scale.minReplicas,health:properties.healthState}" -o table
