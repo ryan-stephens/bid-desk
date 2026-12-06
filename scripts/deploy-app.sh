@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Deploys infra/main.bicep into rg-biddesk. Idempotent.
+# Key Vault and AI Services accounts are soft-deleted when their resource group is deleted
+# (by teardown or by the cost kill switch). A redeploy with the same name would then fail,
+# so purge any soft-deleted leftovers from this project first.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+AZ="${AZ:-az}"
+RG="${RG:-rg-biddesk}"
+LOCATION="${LOCATION:-centralus}"
+IMAGE="${IMAGE:-}"
+
+"$AZ" group create -n "$RG" -l "$LOCATION" -o none
+for name in $("$AZ" keyvault list-deleted --query "[?starts_with(name,'kv-biddesk')].name" -o tsv); do
+  echo "purging soft-deleted vault $name"; "$AZ" keyvault purge -n "$name"
+done
+for row in $("$AZ" cognitiveservices account list-deleted --query "[?starts_with(name,'aif-biddesk')].[name,location]" -o tsv | tr '\t' ','); do
+  n=${row%,*}; l=${row#*,}
+  echo "purging soft-deleted AI account $n"; "$AZ" cognitiveservices account purge -n "$n" -l "$l" -g "$RG"
+done
+
+OP_ID=$("$AZ" ad signed-in-user show --query id -o tsv)
+OP_IP=$(curl -s https://api.ipify.org || true)
+PARAMS=(operatorObjectId="$OP_ID" operatorIp="$OP_IP")
+[ -n "$IMAGE" ] && PARAMS+=(image="$IMAGE")
+
+"$AZ" deployment group create -g "$RG" -n biddesk-app -f infra/main.bicep -p "${PARAMS[@]}" \
+  --query properties.outputs -o json > .deploy-outputs.json
+python -c "import json;[print(f'{k}={v[\"value\"]}') for k,v in json.load(open('.deploy-outputs.json')).items()]"
