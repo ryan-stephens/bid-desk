@@ -7,7 +7,8 @@ param location string = resourceGroup().location
 param operatorObjectId string
 @description('Operator public IP for the SQL firewall (seeding only). Empty = no rule.')
 param operatorIp string = ''
-param githubRepo string = 'ryan-stephens/bid-desk'
+@description('Exact OIDC subject GitHub presents. GitHub now embeds immutable owner/repo ids, so a renamed or re-created repo cannot inherit this trust.')
+param githubOidcSubject string = 'repo:ryan-stephens@6893981/bid-desk@1485301095:environment:production'
 @description('Container image. First deploy uses a public placeholder until CI pushes the real one.')
 param image string = 'mcr.microsoft.com/k8se/quickstart:latest'
 param chatModel string = 'gpt-4.1-mini'
@@ -64,7 +65,7 @@ resource deployFed 'Microsoft.ManagedIdentity/userAssignedIdentities/federatedId
   name: 'github-production'
   properties: {
     issuer: 'https://token.actions.githubusercontent.com'
-    subject: 'repo:${githubRepo}:environment:production' // jobs using the 'production' environment
+    subject: githubOidcSubject
     audiences: [ 'api://AzureADTokenExchange' ]
   }
 }
