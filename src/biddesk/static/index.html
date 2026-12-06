@@ -4,70 +4,90 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Bid Desk: invitation-to-bid triage agent on Azure</title>
-<meta name="description" content="An Azure-hosted agent that triages invitations to bid for a fictional pavement-marking contractor. Synthetic data.">
+<meta name="description" content="An Azure-hosted agent that triages invitations to bid in a fictional field-services contractor scenario. Synthetic data.">
 <link rel="stylesheet" href="/static/styles.css">
 </head>
 <body>
 <header class="top">
-  <div>
+  <div class="brand">
+    <span class="logo" aria-hidden="true"></span>
     <h1>Bid Desk</h1>
-    <p class="sub">Invitation-to-bid triage agent &middot; fictional pavement-marking contractor &middot; Azure OpenAI, AI Search, Azure SQL, Container Apps</p>
+    <span class="tagline">Invitation-to-bid triage agent</span>
   </div>
   <div class="who">
-    <span id="mode" class="badge">Replay mode</span>
+    <span id="mode" class="mode">Replay</span>
     <span id="user"></span>
+    <button id="btnAbout" class="icon-btn" type="button" aria-haspopup="dialog" aria-label="About this demo" title="About this demo">?</button>
   </div>
 </header>
 
-<div class="banner">Synthetic demo. Every company, project and price is fictional, and it is not affiliated with any real contractor. Specification text is from public documents (FHWA MUTCD, Iowa DOT, MnDOT). <span id="modeNote">Anonymous visitors see <b>replays of real recorded runs</b>: no model calls, no cost.</span></div>
-
 <main class="grid">
-  <section class="col list">
-    <h2>Inbox</h2>
-    <div id="invites"></div>
-    <div class="howto">
-      <h3>How a run works</h3>
-      <ol>
-        <li><b>Research</b>: the agent reads the invitation and calls tools: catalog, price history (Azure SQL), crew capacity, spec search (AI Search).</li>
-        <li><b>Grounding</b>: code checks every quote against the document and every citation against this run's search results.</li>
-        <li><b>Rules</b>: code, not the model, decides BID / REVIEW / NO_BID.</li>
-        <li><b>Propose</b>: the agent drafts a bid-calendar entry. The write tool <b>pauses for a human</b> and code validates its arguments.</li>
-      </ol>
-    </div>
-  </section>
+  <nav class="col inbox" aria-label="Invitations">
+    <h2 class="col-h">Inbox <span id="inboxCount" class="count"></span></h2>
+    <div id="invites" class="invites"></div>
+  </nav>
 
-  <section class="col doc">
-    <h2 id="docTitle">Invitation</h2>
-    <div id="docMeta" class="meta"></div>
-    <pre id="docBody" class="body">Select an invitation.</pre>
-  </section>
-
-  <section class="col run">
-    <div class="runbar">
-      <h2>Agent run</h2>
-      <div>
-        <button id="btnReplay" disabled>Replay recorded run</button>
-        <button id="btnLive" class="primary" disabled hidden>Run live</button>
+  <section class="col run" aria-labelledby="runTitle">
+    <div class="runhead">
+      <div class="runhead-text">
+        <div id="runEyebrow" class="eyebrow"></div>
+        <h2 id="runTitle" class="run-title">Select an invitation</h2>
+      </div>
+      <div class="actions">
+        <span id="runSource" class="source"></span>
+        <button id="btnReplay" type="button" disabled>Replay run</button>
+        <button id="btnLive" type="button" class="primary" disabled hidden>Run live</button>
       </div>
     </div>
-    <div id="runEmpty" class="empty">Pick an invitation, then replay its recorded run.</div>
+    <div id="alert" role="alert"></div>
+    <div id="runEmpty" class="empty">Pick an invitation to see the agent's assessment.</div>
     <div id="runOut" hidden>
-      <div id="decision" class="decision"></div>
-      <div id="alert"></div>
-      <h3>Tool calls <span id="toolCount" class="muted"></span></h3>
-      <ol id="timeline" class="timeline"></ol>
-      <h3>Pay items <span class="muted">(codes mapped by the agent, priced by code from history)</span></h3>
-      <table id="items" class="items"></table>
-      <h3>Spec findings <span id="citeBadge" class="muted"></span></h3>
-      <ul id="findings" class="findings"></ul>
-      <h3>Proposed bid-calendar entry</h3>
-      <div id="proposal" class="proposal"></div>
-      <h3>Summary</h3>
-      <p id="summary"></p>
-      <div id="usage" class="usage"></div>
+      <div id="decision" class="decision" aria-live="polite"></div>
+      <div id="flags"></div>
+      <ol id="steps" class="steps" aria-label="Run steps"></ol>
+      <div id="stepPanel" class="panel" hidden></div>
+      <div id="approval"></div>
+      <div id="runMeta"></div>
     </div>
   </section>
+
+  <aside class="col doc" aria-labelledby="docH">
+    <h2 id="docH" class="col-h">Source document</h2>
+    <div id="docMeta" class="doc-meta"></div>
+    <pre id="docBody" class="doc-body" tabindex="0" aria-label="Invitation text"></pre>
+  </aside>
 </main>
+
+<footer class="foot">
+  <span class="tag tag-quiet">Synthetic data</span>
+  Fictional field-services contractor scenario. Spec excerpts from public FHWA and state DOT documents.
+  <button type="button" class="link" id="footAbout">About</button>
+</footer>
+
+<dialog id="about" aria-labelledby="aboutH">
+  <form method="dialog" class="dlg">
+    <div class="dlg-head">
+      <h2 id="aboutH">About Bid Desk</h2>
+      <button class="icon-btn" value="close" aria-label="Close">&times;</button>
+    </div>
+    <p>An Azure-hosted agent triages invitations to bid for a fictional pavement-marking contractor.</p>
+    <h3>How a run works</h3>
+    <ol class="dlg-steps">
+      <li><b>Research</b> &mdash; the agent reads the invitation and calls tools: pay-item catalog, price history and crew capacity (Azure SQL), spec search (Azure AI Search).</li>
+      <li><b>Grounding</b> &mdash; code checks every quote against the document and every citation against this run's search results.</li>
+      <li><b>Rules</b> &mdash; code, not the model, decides BID, REVIEW or NO-BID.</li>
+      <li><b>Approval</b> &mdash; the agent drafts a bid-calendar entry; the write pauses for a human and code validates it.</li>
+    </ol>
+    <h3>Modes</h3>
+    <ul class="dlg-list">
+      <li><b>Replay</b>: real recorded runs. No model calls, no cost, no writes.</li>
+      <li><b>Live</b>: signed-in, allow-listed users run <span id="aboutModel">the model</span> on Azure (<span id="aboutLimit">a few</span> runs a day) and approve or reject the write.</li>
+    </ul>
+    <h3>Data</h3>
+    <p>Every company, project and price is synthetic and not affiliated with any real contractor. Specification text is from public documents (FHWA MUTCD, Iowa DOT, MnDOT).</p>
+    <p class="muted">Azure OpenAI &middot; Azure AI Search &middot; Azure SQL &middot; Container Apps</p>
+  </form>
+</dialog>
 <script src="/static/app.js"></script>
 </body>
 </html>
