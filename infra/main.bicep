@@ -15,6 +15,10 @@ param chatModel string = 'gpt-4.1-mini'
 param chatModelVersion string = '2025-04-14'
 @description('Thousands of tokens per minute. The instant cost ceiling on model spend.')
 param chatCapacityK int = 30
+
+@description('0 = scale to zero ($0 idle, ~30 s cold start). 1 = always warm, ~$0.39/day idle at 0.5 vCPU + 1 GiB. Day to day, .github/workflows/demo-scale.yml changes it.')
+@allowed([0, 1])
+param minReplicas int = 0
 param embedModel string = 'text-embedding-3-small'
 @description('Comma-separated Easy Auth principal names allowed to use live mode.')
 param liveUsers string = ''
@@ -276,7 +280,7 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = {
           ]
         }
       ]
-      scale: { minReplicas: 0, maxReplicas: 1 } // scale to zero; one replica caps concurrent load
+      scale: { minReplicas: minReplicas, maxReplicas: 1 } // one replica caps concurrent load
     }
   }
   dependsOn: [ acrPull ]

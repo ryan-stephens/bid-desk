@@ -1,0 +1,41 @@
+name: demo-scale
+
+# Keeps the demo warm for a window, then returns it to scale-to-zero.
+#   min_replicas 1: no cold start; about $0.39/day idle (0.5 vCPU + 1 GiB, Central US).
+#   min_replicas 0: $0 idle; the first visit after a quiet spell waits ~30 s for a container.
+# Left at 1 for a whole month (~$11.70) it would trip the $5 budget kill switch, hence the
+# scheduled revert. GitHub cron has no year field, so the schedule repeats each Dec 9; it is idempotent.
+
+on:
+  workflow_dispatch:
+    inputs:
+      min_replicas:
+        description: "Minimum replicas (0 = scale to zero, 1 = always warm)"
+        type: choice
+        options: ["1", "0"]
+        default: "1"
+  schedule:
+    - cron: "0 12 9 12 *"   # 2026-12-09 12:00 UTC (06:00 Central): back to scale-to-zero
+
+permissions:
+  contents: read
+
+jobs:
+  scale:
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      id-token: write   # OIDC login as id-biddesk-deploy (Contributor on the container app only)
+      contents: read
+    steps:
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Set minimum replicas
+        env:
+          MIN: ${{ github.event_name == 'schedule' && '0' || inputs.min_replicas }}
+        run: |
+          az containerapp update -n ca-biddesk -g rg-biddesk --min-replicas "$MIN" -o none
+          az containerapp show -n ca-biddesk -g rg-biddesk --query "properties.template.scale" -o json
