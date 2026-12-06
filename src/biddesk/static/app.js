@@ -54,10 +54,14 @@ const TOOLS = {
 };
 const FIELDS = { itb_id: "Invitation", due_date: "Bid due", estimator: "Estimator", markup_pct: "Markup", notes: "Notes" };
 
-let cfg = {}, invites = [], current = null, liveRun = null, token = 0;
+let cfg = {}, invites = [], current = null;
 let lastRun = null, lastOpts = {}, doc = { id: null, body: "", marked: null };
 let ui = freshUi();
-const results = {};
+// Per-invitation state, so switching invitations never loses or re-plays a run:
+//   { run, opts, ui, error, seq, liveRun, polling }
+const state = {};
+const docs = {};
+const entry = (id) => state[id] || (state[id] = { run: null, opts: null, ui: freshUi(), error: "", seq: 0, liveRun: null, polling: false });
 
 function freshUi() { return { step: null, chip: null, inj: false, open: new Set() }; }
 
@@ -145,7 +149,9 @@ function onRunClick(e) {
 }
 
 async function select(id) {
-  current = id; token++; liveRun = null; lastRun = null; ui = freshUi();
+  current = id;
+  const c = entry(id);
+  ui = c.ui; lastRun = null;
   document.querySelectorAll(".invite").forEach((b) => {
     if (b.dataset.id === id) b.setAttribute("aria-current", "true"); else b.removeAttribute("aria-current");
   });
@@ -153,95 +159,122 @@ async function select(id) {
   const v = invites.find((x) => x.id === id) || {};
   $("runEyebrow").textContent = `${id} · ${v.channel || ""} · received ${fmtDate(v.received)}`;
   $("runTitle").textContent = v.title || id;
-  $("runSource").innerHTML = "";
-  $("runOut").hidden = true;
-  $("runEmpty").hidden = false;
-  $("runEmpty").textContent = cfg.live_allowed ? "Run live to call the model, or replay the recorded run." : "Loading the recorded run…";
-  showError("");
+  showError(c.error);
   $("btnReplay").disabled = false;
-  $("btnLive").disabled = !cfg.live_allowed;
+  $("btnLive").disabled = !cfg.live_allowed || c.polling;
 
-  $("docMeta").innerHTML = "";
-  $("docBody").textContent = "";
-  try {
-    const d = await api(`/api/invitations/${encodeURIComponent(id)}`);
-    if (current !== id) return;
-    doc = { id, body: d.body, marked: null };
-    $("docBody").textContent = d.body;
-    $("docMeta").innerHTML = `<span class="doc-from">${esc(d.meta.from)}</span><span>${esc(d.meta.channel)} &middot; ${esc(fmtDate(d.meta.received))}</span>`
-      + (d.meta.note ? `<span class="tag tag-quiet" title="${esc(d.meta.note)}">${icon("shield")}planted injection test</span>` : "");
-  } catch (e) {
-    showError(`Could not load ${id}: ${e.message}`);
-    return;
+  doc = { id: null, body: "", marked: null };
+  if (docs[id]) drawDoc(id); else { $("docMeta").innerHTML = ""; $("docBody").textContent = ""; }
+
+  if (c.run) render(c.run, c.opts);          // what this invitation last showed, panels as you left them
+  else {
+    $("runSource").innerHTML = "";
+    $("runOut").hidden = true;
+    $("runEmpty").hidden = false;
+    $("runEmpty").textContent = cfg.live_allowed ? "Run live to call the model, or replay the recorded run." : "Loading the recorded run…";
+    if (!cfg.live_allowed) replay(id, false); // anonymous visitors see the recording at once, without the animation
   }
-  if (!cfg.live_allowed && current === id && !lastRun) replay();
+
+  if (!docs[id]) {
+    try { docs[id] = await api(`/api/invitations/${encodeURIComponent(id)}`); }
+    catch (e) { if (current === id) showError(`Could not load ${id}: ${e.message}`); return; }
+    if (current === id) drawDoc(id);
+  }
+}
+
+function drawDoc(id) {
+  const d = docs[id];
+  doc = { id, body: d.body, marked: null };
+  $("docBody").textContent = d.body;
+  $("docMeta").innerHTML = `<span class="doc-from">${esc(d.meta.from)}</span><span>${esc(d.meta.channel)} &middot; ${esc(fmtDate(d.meta.received))}</span>`
+    + (d.meta.note ? `<span class="tag tag-quiet" title="${esc(d.meta.note)}">${icon("shield")}planted injection test</span>` : "");
+  const c = state[id];
+  if (c && c.run) renderDoc(c.run);
+}
+
+// Store a run for its invitation; draw it only if that invitation is on screen.
+function show(id, run, opts) {
+  const c = entry(id);
+  c.run = run; c.opts = opts;
+  if (run.decision) setResult(id, run.decision.recommendation);
+  if (id === current) { ui = c.ui; render(run, opts); }
+}
+
+function setError(id, msg) {
+  entry(id).error = msg;
+  if (id === current) showError(msg);
 }
 
 // ---------- replay & live ----------
 
-async function replay() {
-  const t = ++token; ui = freshUi(); showError("");
+async function replay(id = current, animate = true) {
+  const c = entry(id), t = ++c.seq;
+  if (animate) c.ui = freshUi();
+  setError(id, "");
   let run;
-  try { run = await api(`/api/replay/${encodeURIComponent(current)}`); }
-  catch (e) { showError(`Could not load the recording: ${e.message}`); return; }
-  if (t !== token) return;
+  try { run = await api(`/api/replay/${encodeURIComponent(id)}`); }
+  catch (e) { if (c.seq === t) setError(id, `Could not load the recording: ${e.message}`); return; }
+  if (c.seq !== t) return;
   const opts = { replay: true };
+  if (!animate) { show(id, run, opts); return; }
+
   const research = (run.events || []).filter((e) => !(e.type === "tool" && e.name === WRITE));
   const steps = run.steps || [];
   const upto = (...names) => steps.filter((s) => names.includes(s.step));
   const base = { ...run, steps: [], events: [], assessment: null, grounding: null, decision: null, proposal: null, awaiting_approval: false };
-  for (let k = 0; k <= research.length; k++) {
-    if (t !== token) return;
-    render({ ...base, events: research.slice(0, k) }, opts);
-    await sleep(65);
-  }
-  const stages = [
+  const frames = research.map((_, k) => [{ ...base, events: research.slice(0, k + 1) }, 65]);
+  frames.unshift([base, 65]);
+  for (const s of [
     { steps: upto("research"), assessment: run.assessment },
     { steps: upto("research", "grounding"), assessment: run.assessment, grounding: run.grounding },
     { steps: upto("research", "grounding", "rules"), assessment: run.assessment, grounding: run.grounding, decision: run.decision },
-  ];
-  for (const s of stages) {
-    if (t !== token) return;
-    render({ ...base, events: research, ...s }, opts);
-    await sleep(260);
+  ]) frames.push([{ ...base, events: research, ...s }, 260]);
+  for (const [frame, ms] of frames) {
+    if (c.seq !== t) return;
+    if (current !== id) break;                // navigated away: skip to the end, keep the finished run
+    show(id, frame, opts);
+    await sleep(ms);
   }
-  if (t === token) render(run, opts);
+  if (c.seq === t) show(id, run, opts);
 }
 
 async function live() {
+  const id = current, c = entry(id), t = ++c.seq;
+  c.ui = freshUi(); c.polling = true; c.liveRun = null;
   $("btnLive").disabled = true;
-  showError("");
-  const t = ++token; ui = freshUi();
+  setError(id, "");
   try {
-    const { run_id } = await api(`/api/live/${encodeURIComponent(current)}`, { method: "POST" });
-    if (t !== token) return;
-    liveRun = run_id;
-    for (;;) {
+    const { run_id } = await api(`/api/live/${encodeURIComponent(id)}`, { method: "POST" });
+    if (c.seq !== t) return;
+    c.liveRun = run_id;
+    for (;;) {                                // keeps polling even if you look at another invitation
       const s = await api(`/api/live/runs/${run_id}`);
-      if (t !== token) return;
-      render(s, { live: true });
-      if (s.error) { showError(`Run failed: ${s.error}`); break; }
+      if (c.seq !== t) return;
+      show(id, s, { live: true });
+      if (s.error) { setError(id, `Run failed: ${s.error}`); break; }
       if (s.done) break;
       await sleep(1500);
     }
   } catch (e) {
-    if (t === token) showError(e.message);
+    if (c.seq === t) setError(id, e.message);
   } finally {
-    $("btnLive").disabled = !cfg.live_allowed;
+    if (c.seq === t) c.polling = false;
+    if (current === id) $("btnLive").disabled = !cfg.live_allowed || c.polling;
   }
 }
 
 async function decide(approve) {
-  const run = liveRun;
+  const id = current, c = entry(id), run = c.liveRun;
+  if (!run) return;
   document.querySelectorAll(".appr-actions button").forEach((b) => (b.disabled = true));
   try {
     const s = await api(`/api/live/runs/${run}/approval`, {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ approve }),
     });
-    if (run === liveRun) render(s, { live: true });
+    if (run === c.liveRun) show(id, s, { live: true });
   } catch (e) {
-    showError(`Approval failed: ${e.message}`);
-    document.querySelectorAll(".appr-actions button").forEach((b) => (b.disabled = false));
+    setError(id, `Approval failed: ${e.message}`);
+    if (current === id) document.querySelectorAll(".appr-actions button").forEach((b) => (b.disabled = false));
   }
 }
 
@@ -292,7 +325,7 @@ function render(run, opts) {
   $("runSource").innerHTML = opts.live
     ? `<span class="src src-live">${icon("dot")}Live run</span>`
     : `<span class="src src-replay" title="Recorded ${esc(run.recorded_at || "")}">${icon("replay")}Recorded run &middot; ${esc(fmtDate(run.recorded_at))}</span>`;
-  $("btnReplay").textContent = opts.replay ? "Replay again" : "Replay recording";
+  $("btnReplay").textContent = cfg.live_allowed ? "Replay recording" : "Replay run";
   const m = model(run);
   renderDecision(run, m);
   renderFlags(run, m);
@@ -301,11 +334,9 @@ function render(run, opts) {
   renderApproval(run, opts, m);
   renderMeta(run, opts, m);
   renderDoc(run);
-  if (run.decision) setResult(run.itb_id || current, run.decision.recommendation);
 }
 
 function setResult(id, rec) {
-  results[id] = rec;
   const el = document.querySelector(`[data-res="${CSS.escape(id)}"]`);
   const r = REC[rec];
   if (el && r) el.innerHTML = `<span class="pill pill-${rec.toLowerCase()}">${icon(r.icon)}${r.label}</span>`;
