@@ -26,6 +26,7 @@ PARAMS=(operatorObjectId="$OP_ID" operatorIp="$OP_IP")
 [ -z "$IMAGE" ] && IMAGE=$("$AZ" containerapp show -n ca-biddesk -g "$RG" --query "properties.template.containers[0].image" -o tsv 2>/dev/null || true)
 [ -n "$IMAGE" ] && PARAMS+=(image="$IMAGE")
 [ -n "${LIVE_USERS:-}" ] && PARAMS+=(liveUsers="$LIVE_USERS")
+[ -n "${AUTH_CLIENT_ID:-}" ] && PARAMS+=(authClientId="$AUTH_CLIENT_ID")
 
 "$AZ" deployment group create -g "$RG" -n biddesk-app -f infra/main.bicep -p "${PARAMS[@]}" \
   --query properties.outputs -o json > .deploy-outputs.json

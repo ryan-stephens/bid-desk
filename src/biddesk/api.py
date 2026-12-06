@@ -20,6 +20,8 @@ from . import invitations, telemetry
 from .config import DATA, settings
 
 logging.basicConfig(level=logging.INFO)
+for noisy in ("azure", "azure.monitor", "azure.core.pipeline.policies.http_logging_policy", "httpx"):
+    logging.getLogger(noisy).setLevel(logging.WARNING)
 telemetry.setup()
 
 app = FastAPI(title="Bid Desk", docs_url=None, redoc_url=None)

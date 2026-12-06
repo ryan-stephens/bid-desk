@@ -132,7 +132,7 @@ function renderResults(run, opts) {
     a.pay_items.map((p, i) => {
       const pr = priced[i] || {};
       return `<tr title="Evidence: ${esc(p.evidence)}"><td>${esc(p.description)}</td><td>${p.code ? esc(p.code) : '<span class="tag bad">none</span>'}</td>
-        <td>${Number(p.quantity).toLocaleString()} ${esc(p.unit)}</td><td>${pr.median_unit_price == null ? "—" : "$" + pr.median_unit_price}</td><td>${money(pr.extended)}</td></tr>`;
+        <td>${Number(p.quantity).toLocaleString()} ${esc(p.unit)}</td><td>${pr.median_unit_price == null ? "—" : "$" + Number(pr.median_unit_price).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td><td>${money(pr.extended)}</td></tr>`;
     }).join("");
   if (g) $("items").insertAdjacentHTML("afterend", "");
 

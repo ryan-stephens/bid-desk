@@ -18,6 +18,8 @@ param chatCapacityK int = 30
 param embedModel string = 'text-embedding-3-small'
 @description('Comma-separated Easy Auth principal names allowed to use live mode.')
 param liveUsers string = ''
+@description('Entra app registration client id for Easy Auth (from scripts/setup-auth.sh). Empty = auth off.')
+param authClientId string = ''
 
 var suffix = uniqueString(resourceGroup().id)
 var tags = { project: 'bid-desk', purpose: 'interview-demo' }
@@ -247,6 +249,10 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = {
         traffic: [ { latestRevision: true, weight: 100 } ]
       }
       registries: [ { server: acr.properties.loginServer, identity: appId.id } ]
+      // Key Vault reference: the platform fetches the secret with the app's managed identity.
+      secrets: empty(authClientId) ? [] : [
+        { name: 'microsoft-provider-authentication-secret', keyVaultUrl: '${kv.properties.vaultUri}secrets/easyauth-client-secret', identity: appId.id }
+      ]
     }
     template: {
       containers: [
@@ -274,6 +280,29 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = {
     }
   }
   dependsOn: [ acrPull ]
+}
+
+// Built-in auth: anonymous visitors still reach the replay UI; live endpoints check the signed-in
+// identity the platform injects (and the platform strips client-supplied X-MS-* headers).
+resource auth 'Microsoft.App/containerApps/authConfigs@2024-03-01' = if (!empty(authClientId)) {
+  parent: app
+  name: 'current'
+  properties: {
+    platform: { enabled: true }
+    globalValidation: { unauthenticatedClientAction: 'AllowAnonymous' }
+    identityProviders: {
+      azureActiveDirectory: {
+        enabled: true
+        registration: {
+          clientId: authClientId
+          clientSecretSettingName: 'microsoft-provider-authentication-secret'
+          openIdIssuer: '${environment().authentication.loginEndpoint}${subscription().tenantId}/v2.0'
+        }
+        validation: { allowedAudiences: [ 'api://${authClientId}', authClientId ] }
+      }
+    }
+    login: { tokenStore: { enabled: false } }
+  }
 }
 
 // ---------- Role assignments (who, what, where) ----------
