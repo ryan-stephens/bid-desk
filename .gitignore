@@ -9,3 +9,4 @@ node_modules/
 *.log
 .deploy-outputs.json
 data/sources/raw/
+.runs/

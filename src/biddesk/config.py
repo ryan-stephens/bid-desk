@@ -23,6 +23,12 @@ class Settings:
     live_users: tuple[str, ...] = tuple(u.strip().lower() for u in os.environ.get("LIVE_USERS", "").split(",") if u.strip())
     max_agent_iterations: int = int(os.environ.get("MAX_AGENT_ITERATIONS", "12"))
     max_function_calls: int = int(os.environ.get("MAX_FUNCTION_CALLS", "20"))
+    # Which agent runtime live runs use. "framework": in-process Agent Framework agent calling the
+    # model directly (the original path). "foundry": the versioned prompt agent in Foundry Agent Service.
+    agent_backend: str = os.environ.get("BIDDESK_AGENT_BACKEND", "framework")
+    # https://<account>.services.ai.azure.com/api/projects/<project>
+    foundry_project_endpoint: str = os.environ.get("FOUNDRY_PROJECT_ENDPOINT", "")
+    foundry_agent_name: str = os.environ.get("FOUNDRY_AGENT_NAME", "bid-desk-triage")
 
 
 settings = Settings()
@@ -31,5 +37,12 @@ settings = Settings()
 def credential():
     """Managed identity in Azure (AZURE_CLIENT_ID selects the user-assigned one), az CLI on the laptop."""
     from azure.identity import DefaultAzureCredential
+
+    return DefaultAzureCredential(exclude_interactive_browser_credential=True)
+
+
+def async_credential():
+    """The same credential chain for async clients (azure-ai-projects .aio)."""
+    from azure.identity.aio import DefaultAzureCredential
 
     return DefaultAzureCredential(exclude_interactive_browser_credential=True)

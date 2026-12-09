@@ -69,7 +69,7 @@ def healthz():
 def config(request: Request):
     user = _user(request)
     return {"user": user, "live_allowed": bool(user and user.lower() in settings.live_users),
-            "model": settings.chat_model, "live_daily_limit": LIVE_DAILY_LIMIT}
+            "model": settings.chat_model, "live_daily_limit": LIVE_DAILY_LIMIT, "agent_backend": settings.agent_backend}
 
 
 @app.get("/api/invitations")
@@ -98,9 +98,9 @@ async def start_live(itb_id: str, request: Request):
     if _daily[key] >= LIVE_DAILY_LIMIT:
         raise HTTPException(429, f"Daily live-run limit ({LIVE_DAILY_LIMIT}) reached.")
     _daily[key] += 1
-    from .pipeline import Run  # imported lazily so replay-only instances never touch Azure SDKs
+    from .pipeline import new_run  # imported lazily so replay-only instances never touch Azure SDKs
 
-    run = Run(_itb(itb_id), user=user)
+    run = new_run(_itb(itb_id), user=user)  # BIDDESK_AGENT_BACKEND picks framework or foundry
     _runs[run.id] = run
 
     async def go():

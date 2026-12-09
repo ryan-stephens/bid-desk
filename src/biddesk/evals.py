@@ -139,9 +139,9 @@ def markdown(rows: list[dict], s: dict, fails: list[str], model: str, prompt: st
 
 
 async def record_live(ids: list[str]) -> None:
-    from .pipeline import Run
+    from .pipeline import new_run
     for itb in ids:
-        run = Run(itb, user="eval (CI)")
+        run = new_run(itb, user="eval (CI)")
         snap = await run.start()
         if snap["awaiting_approval"]:
             snap = await run.resolve(approve=True)

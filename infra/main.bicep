@@ -24,6 +24,9 @@ param embedModel string = 'text-embedding-3-small'
 param liveUsers string = ''
 @description('Entra app registration client id for Easy Auth (from scripts/setup-auth.sh). Empty = auth off.')
 param authClientId string = ''
+@description('Agent runtime for live runs: framework (in-process Agent Framework) or foundry (Foundry Agent Service prompt agent).')
+@allowed([ 'framework', 'foundry' ])
+param agentBackend string = 'framework'
 
 var suffix = uniqueString(resourceGroup().id)
 var tags = { project: 'bid-desk', purpose: 'interview-demo' }
@@ -117,6 +120,9 @@ resource project 'Microsoft.CognitiveServices/accounts/projects@2025-06-01' = {
     description: 'Invitation-to-bid triage agent (synthetic data)'
   }
 }
+
+// Project endpoint: one URL for agents, conversations and the project's OpenAI-compatible /openai/v1 route.
+var projectEndpoint = 'https://${foundry.properties.customSubDomainName}.services.ai.azure.com/api/projects/${project.name}'
 
 resource chat 'Microsoft.CognitiveServices/accounts/deployments@2025-06-01' = {
   parent: foundry
@@ -277,6 +283,8 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = {
             { name: 'BIDDESK_MODE', value: 'replay' }
             { name: 'LIVE_USERS', value: liveUsers }
             { name: 'SEARCH_INDEX', value: 'specs' }
+            { name: 'FOUNDRY_PROJECT_ENDPOINT', value: projectEndpoint }
+            { name: 'BIDDESK_AGENT_BACKEND', value: agentBackend }
           ]
         }
       ]
@@ -311,7 +319,8 @@ resource auth 'Microsoft.App/containerApps/authConfigs@2024-03-01' = if (!empty(
 
 // ---------- Role assignments (who, what, where) ----------
 var roles = {
-  openAiUser: '5e0bd9bd-7b93-4f28-af87-19fc36ad61bd'
+  openAiUser: '5e0bd9bd-7b93-4f28-af87-19fc36ad61bd' // framework path; Foundry docs steer new work to Foundry User
+  foundryUser: '53ca6127-db72-4b80-b1b0-d745d6d5456d' // formerly "Azure AI User": create agent versions, run responses/conversations
   kvSecretsUser: '4633458b-17de-408a-b874-0445c86b69e6'
   kvSecretsOfficer: 'b86a8fe4-44ce-4948-aee5-eccb2c155cd7'
   acrPull: '7f951dda-4ed3-4680-a7ca-43fe172d538d'
@@ -377,6 +386,20 @@ resource opOpenAi 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
   properties: { principalId: operatorObjectId, principalType: 'User', roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.openAiUser) }
 }
 
+// Foundry Agent Service is data-plane work on the project: create agent versions, conversations, responses.
+// Scoped to the project, not the account, so another project on the same account stays out of reach.
+resource appFoundryUser 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(project.id, appId.id, roles.foundryUser)
+  scope: project
+  properties: { principalId: appId.properties.principalId, principalType: 'ServicePrincipal', roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.foundryUser) }
+}
+
+resource opFoundryUser 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(project.id, operatorObjectId, roles.foundryUser)
+  scope: project
+  properties: { principalId: operatorObjectId, principalType: 'User', roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.foundryUser) }
+}
+
 resource opKv 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
   name: guid(kv.id, operatorObjectId, roles.kvSecretsOfficer)
   scope: kv
@@ -388,6 +411,7 @@ output appName string = app.name
 output acrName string = acr.name
 output acrLoginServer string = acr.properties.loginServer
 output openAiEndpoint string = 'https://${foundry.properties.customSubDomainName}.openai.azure.com/'
+output projectEndpoint string = projectEndpoint
 output searchEndpoint string = 'https://${search.name}.search.windows.net'
 output keyVaultUri string = kv.properties.vaultUri
 output sqlServer string = sql.properties.fullyQualifiedDomainName

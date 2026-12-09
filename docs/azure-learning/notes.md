@@ -29,3 +29,40 @@ Short, durable points picked up while upgrading Bid Desk. Newest lesson at the b
 **Agent vs workflow.**
 - Bid Desk is a *deterministic workflow with an agent inside*. Code owns the order of steps, the decision, and the write gate. The model only researches and proposes.
 - That split is what makes the platform swap safe: Foundry Agent Service can replace the tool-calling loop without touching the decision or the guardrails.
+
+## Lesson 2: Foundry Agent Service with function tools (2026-12-09)
+
+Code: `src/biddesk/foundry_agent.py`, behind `BIDDESK_AGENT_BACKEND=foundry` (default `framework`).
+Try it: `scripts/run_foundry_itb.py ITB-1001`.
+
+**Two clients, two jobs** (`azure-ai-projects` 2.x).
+- `AIProjectClient(endpoint=<project endpoint>, credential=DefaultAzureCredential())` handles *management*: `agents.create_version`, `agents.get`.
+- `project.get_openai_client()` returns a plain OpenAI client pointed at `<project endpoint>/openai/v1`. Its tokens are for the `https://ai.azure.com/.default` audience. It handles *runtime*: `conversations.create`, `responses.create`.
+- Use the async variants (`azure.ai.projects.aio`, `azure.identity.aio`) inside FastAPI.
+
+**Prompt agent = a versioned definition, not running code.**
+- `PromptAgentDefinition(model, instructions, tools, text)` is stored in the project. `create_version` makes an immutable, numbered version.
+- Every call names its version: `extra_body={"agent_reference": {"type": "agent_reference", "name": ..., "version": ...}}`. A run record therefore says exactly which prompt, tools and schema produced it.
+- Creating a version on every deploy would pile up versions. We hash the definition into version `metadata` and create a new version only when the hash changes.
+- Structured output (`text.format` json_schema) lives *in the version*. It applies to every final message the agent sends, not per call. That's why the post-approval reply is JSON too (see open questions).
+
+**Function tools are a contract, not an execution.**
+- A `FunctionTool` is a name, a description and a JSON schema. The service never runs our code. It returns `function_call` items (`name`, `arguments`, `call_id`), and we answer with `function_call_output` items that carry the same `call_id`.
+- So *we* decide per call: run it (read tools), refuse it (a write during research), or hold it for a human (a write during propose). The guardrails stayed in code and didn't move to the platform.
+- We derived the schemas from the existing `@tool` definitions, so both paths share one source of truth.
+- `strict=True` needs every argument to be required. Our optional `night_work` argument rules it out, so we use `strict=False` and validate in code.
+
+**Conversations replace threads.**
+- A conversation stores *items*, which include tool calls and tool outputs as well as messages. Each `responses.create(conversation=id, input=[...])` adds to it.
+- Responses are synchronous by default, so there's no run-polling loop as in the old Assistants API.
+- Conversations are stored server-side. That gives durable state and portal traces, but it's also data you now retain (see open questions).
+
+**RBAC for agents.**
+- Agents are *data-plane* operations on the **project**, so the role is **Foundry User** (`53ca6127-db72-4b80-b1b0-d745d6d5456d`), scoped to the project. Assign by GUID, because the role names were renamed recently.
+- Learn's RBAC page says not to use `Cognitive Services *` roles for Foundry work. We keep *Cognitive Services OpenAI User* only while the framework path still exists.
+- *Foundry Agent Consumer* is the least-privilege "invoke only" role. A runtime identity that never creates versions could use it if a deploy step owns `create_version`.
+
+**Tracing.**
+- `AIProjectInstrumentor().instrument(enable_content_recording=False)` emits GenAI spans for the project and Responses calls.
+- We add our own `invoke_agent` and `execute_tool` spans with `gen_ai.agent.name/version` and `gen_ai.tool.name` attributes.
+- Server-side prompt-agent traces appear in the Foundry portal only after App Insights is connected to the project (a later lesson).
