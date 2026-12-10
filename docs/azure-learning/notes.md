@@ -238,7 +238,17 @@ Sources: function calling (10-minute expiry): https://learn.microsoft.com/azure/
 - The CI smoke test only checks Replay, which makes no Azure calls, so it can't catch a broken Search auth change. Checked from outside instead: `id-biddesk-app` has Search Index Data Reader, `AZURE_CLIENT_ID` is set, and the revision started cleanly. A full end-to-end check needs one Live run.
 - A managed identity can't be looked up with `az role assignment list --assignee` when Graph lookup fails. List the assignments at the scope and match on `principalId` instead.
 - **Cognitive Services OpenAI User stays** while `framework` is the default backend, because that backend calls models with it. Retire it only after switching to `foundry`.
-- Retiring the Search key (Bicep change prepared, **not deployed yet**):
+- Retiring the Search key (**done** 2026-12-10, details below):
   - Set `disableLocalAuth: true` and remove `authOptions`. The ARM schema rejects `authOptions` when local auth is off.
   - Remove the `search-admin-key` secret resource. Incremental deployments never delete anything, so the existing Key Vault secret needs an explicit `az keyvault secret delete` (soft delete keeps it recoverable).
   - Admin keys can be disabled but not deleted: they still exist, and the service refuses them.
+- **Live check before retiring the key:** ran ITB-1001 in Live mode in production, through the browser with an Easy Auth sign-in.
+  - Result: BID, 4/4 citations, 9 chunks retrieved with the app's managed identity, write rejected, $0.0123.
+  - `az account get-access-token` for the app's audience fails: there's no Application ID URI, and the Azure CLI isn't consented to call the app. Calling Easy Auth from a script needs pre-authorization on the app registration, which is an Entra change.
+- **Key retired:**
+  - `disableLocalAuth: true` is deployed.
+  - The `search-admin-key` secret is soft-deleted and recoverable until 2026-12-17 (vault retention 7 days, no purge protection).
+  - Verified: the admin key gets **401**, an Entra token gets **200**.
+  - The only secret left in the vault is `easyauth-client-secret`.
+- **Surprise:** the Bicep deploy failed with `InternalServerError` on the Foundry *project*, a resource this change didn't touch. The project sat in `Accepted` for about 4 minutes, then `Succeeded`. Re-running the same idempotent deployment came back clean.
+  - The lesson: ARM PUTs every resource in the template, even unchanged ones, so a provider fault on any of them fails the whole deployment. Check what actually failed (`az deployment operation group list`) before assuming your change broke something.
