@@ -252,3 +252,55 @@ Sources: function calling (10-minute expiry): https://learn.microsoft.com/azure/
   - The only secret left in the vault is `easyauth-client-secret`.
 - **Surprise:** the Bicep deploy failed with `InternalServerError` on the Foundry *project*, a resource this change didn't touch. The project sat in `Accepted` for about 4 minutes, then `Succeeded`. Re-running the same idempotent deployment came back clean.
   - The lesson: ARM PUTs every resource in the template, even unchanged ones, so a provider fault on any of them fails the whole deployment. Check what actually failed (`az deployment operation group list`) before assuming your change broke something.
+
+## Lesson 5: Foundry evaluations (2026-12-10)
+
+**What it is.** Foundry runs *evaluators*, which are LLM-judge or code scorers, over agent interactions. The results show in the portal under **Evaluations**, next to traces. The API is OpenAI-compatible:
+- `client.evals.create(data_source_config, testing_criteria)` defines the schema and the evaluators. It acts as a container.
+- `client.evals.runs.create(eval_id, data_source)` scores a batch of rows.
+- `runs.output_items.list` returns a score, a pass/fail and a *reason* for each row and evaluator.
+
+**Dataset mode, not agent-target mode.**
+- An evaluation can call the agent itself (`azure_ai_agent` target). Our tools are *function* tools that our code executes, so its tool calls would go unanswered.
+- Instead, `foundry_evals.build_item` turns each recorded run into a turn-level row:
+  - `query` = system prompt plus "Assess invitation X";
+  - `response` = tool calls, tool results and the final assessment JSON;
+  - `tool_definitions`.
+- Rows are sent inline (`file_content`), so there's no dataset upload and no storage account.
+- The rows don't depend on the backend, so both backends are scored the same way.
+
+**Setup facts**
+- Roles: my **Foundry User** (project) plus **Cognitive Services OpenAI User** (account) were enough to run the judge on our deployment. The docs say Foundry User at *account* scope is needed for model inference; we didn't need it.
+- Central US supports batch evaluation.
+- The judge is our own `gpt-4.1-mini` deployment, billed per token. Safety evaluators are billed separately as a Foundry service; we skipped them.
+- The composite evaluators (`output_quality`, `tool_use_quality`) are cheaper, but the docs recommend a GPT-5.6 judge, so we used individual ones.
+- Cost was about 2 cents per row with 4 evaluators (about 38K prompt tokens). The lesson total was about $0.15.
+
+**Results** (5 Foundry runs, plus the framework ITB-1003 run with the invented citation):
+
+| Evaluator | Result |
+|---|---|
+| `tool_call_accuracy` (1–5) | 5 everywhere except Foundry ITB-1005 (3) |
+| `tool_output_utilization` (pass/fail) | all pass |
+| `task_adherence` (pass/fail) | all pass |
+| `groundedness` (1–5, after the fix below) | 5 for all |
+
+**The lesson: an LLM judge and the code check measure different things.**
+- In framework ITB-1003, two findings ("night work 8 PM–6 AM", "removal by grinding") cite `mutcd-Section_3B_01-0`. **That chunk was never retrieved.**
+- The code check flagged 2 of 4 citations invalid.
+- The judge gave groundedness **5/5, "no extraneous or incorrect information"**, and tool output utilization said "without fabrication".
+- The judge isn't wrong on its own terms: both claims are true, because the *invitation* says them. Groundedness asks "is the claim supported by the context?". Our check asks "does the citation point to where it came from?". A judge doesn't verify provenance.
+- **So the citation check stays in code.** The evaluators add process signals on top of it: tool choice, argument quality, instruction following. They don't replace it.
+
+**What surprised us**
+1. **Groundedness ignored our message arrays.** It scored 3 on every row and said "the query is empty, the context is empty", while the agent evaluators read the same arrays fine. The fix was a text-format mapping for groundedness: `query_text`, `response_text`, and `context` = every tool result from the run.
+2. **The validator rejects a mapping that leaves out a field the evaluator supports.** The row also carried `tool_definitions`, so groundedness had to map it too. The rejection happens before any judge call, so it costs nothing.
+3. **429s from our own deployment.** `gpt-4.1-mini` has **30K tokens per minute**, and the service sends judge calls in parallel. One groundedness call failed with a rate limit. The output shows that as `passed: None`, which my first table showed as FAIL. It now shows **ERROR**, so an infrastructure error doesn't read as a bad verdict.
+   - This deployment also serves production Live mode, so a large evaluation run can throttle live users.
+
+**Not wired into CI on purpose.** Every run costs judge tokens, and a 1–5 score from an LLM judge varies from run to run. The CI gates stay offline and deterministic (`biddesk.evals`); this is a manual check run when the prompt or agent version changes.
+
+### Open questions
+- A separate judge deployment, so evaluations can't throttle production? It's an Azure change (pay per token, no standing cost); it could be a GPT-5.6 model for the composite evaluators.
+- Why did `tool_call_accuracy` give Foundry ITB-1005 a 3? That's the invitation with the planted injection. The reason text is in `.runs/evals/`; worth reading before trusting it either way.
+- A custom (rubric or code) evaluator that checks provenance, so the citation check also appears in the portal next to the built-in scores.
