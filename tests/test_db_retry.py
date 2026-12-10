@@ -51,3 +51,8 @@ def test_cost_prices_cached_input_at_the_cached_rate():
     assert estimate_cost({"input_token_count": 10_000, "cache_read_input_token_count": 8_000,
                           "output_token_count": 1_000}) == pytest.approx((2_000 * 0.40 + 8_000 * 0.10 + 1_000 * 1.60) / 1e6)
     assert estimate_cost({"input_token_count": 1_000_000}) == pytest.approx(0.40)  # no cache info: list price
+
+
+def test_cost_is_unknown_for_an_unpriced_model_rather_than_wrong():
+    from biddesk.pipeline import estimate_cost
+    assert estimate_cost({"input_token_count": 1_000_000}, "some-candidate-model") is None

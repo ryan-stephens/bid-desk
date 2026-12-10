@@ -116,6 +116,16 @@ def register_citation_evaluator(project) -> str:
     from . import citation_grader
 
     code = Path(citation_grader.__file__).read_text(encoding="utf-8")
+    preview = {"Foundry-Features": "Evaluations=V1Preview"}  # custom evaluators are preview: opt-in header
+    # Versions are immutable, so a new upload is only needed when the code changed. Reusing the
+    # matching version keeps one version per grader revision (the same rule as the agent's versions).
+    try:
+        for existing in project.evaluators.list_versions(CITATION_EVALUATOR, headers=preview):
+            if (existing.get("definition") or {}).get("code_text") == code:
+                return existing["version"]
+    except Exception as e:  # first registration: the evaluator name doesn't exist yet
+        if getattr(e, "status_code", None) != 404:
+            raise
     v = project.evaluators.create_version(
         name=CITATION_EVALUATOR,
         evaluator_version={
@@ -138,7 +148,7 @@ def register_citation_evaluator(project) -> str:
                                                         "properties": {"response": {"type": "array"}}}}},
             },
         },
-        headers={"Foundry-Features": "Evaluations=V1Preview"},  # custom evaluators are preview: opt-in header
+        headers=preview,
     )
     return v.version
 

@@ -28,6 +28,9 @@ class Settings:
     # Store proposals awaiting approval in SQL so they survive a restart (dbo.pending_approval). Off by
     # default (tests, laptop scripts); the container app turns it on.
     persist_approvals: bool = os.environ.get("BIDDESK_PERSIST_APPROVALS", "0") == "1"
+    # A stored proposal can't be APPROVED after this many hours: prices, crew capacity and the
+    # invitation may have moved on, so the run has to be redone. Rejecting stays allowed (it writes nothing).
+    approval_ttl_hours: float = float(os.environ.get("BIDDESK_APPROVAL_TTL_HOURS", "72"))
     appinsights: str = os.environ.get("APPLICATIONINSIGHTS_CONNECTION_STRING", "")
     # Comma-separated sign-in names allowed to run live mode (Easy Auth principal name).
     live_users: tuple[str, ...] = tuple(u.strip().lower() for u in os.environ.get("LIVE_USERS", "").split(",") if u.strip())

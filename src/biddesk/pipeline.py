@@ -41,9 +41,11 @@ def _args(fc) -> dict:
     return json.loads(a) if isinstance(a, str) else dict(a or {})
 
 
-# USD per 1M tokens, gpt-4.1-mini Global Standard list prices. Cached input (a prompt-cache hit on a
-# repeated prefix: instructions, tool schemas, earlier turns) is billed at a quarter of the input price.
-PRICE_PER_M = {"input": 0.40, "cached_input": 0.10, "output": 1.60}
+# USD per 1M tokens, Global Standard list prices, keyed by model. Cached input (a prompt-cache hit on
+# a repeated prefix: instructions, tool schemas, earlier turns) is billed at a quarter of the input
+# price. A model missing here gets no estimate (None) rather than another model's price: add its
+# prices from the Azure pricing page before trusting a cost comparison.
+PRICES_PER_M = {"gpt-4.1-mini": {"input": 0.40, "cached_input": 0.10, "output": 1.60}}
 
 
 def _usage(result, totals: dict) -> None:
@@ -52,12 +54,15 @@ def _usage(result, totals: dict) -> None:
         totals[k] = totals.get(k, 0) + int(u.get(k) or 0)
 
 
-def estimate_cost(usage: dict) -> float:
+def estimate_cost(usage: dict, model: str = "gpt-4.1-mini") -> float | None:
     """input_token_count includes the cached tokens; price those at the cached rate."""
+    price = PRICES_PER_M.get(model)
+    if price is None:
+        return None
     cached = usage.get("cache_read_input_token_count", 0)
     fresh = usage.get("input_token_count", 0) - cached
-    return (fresh * PRICE_PER_M["input"] + cached * PRICE_PER_M["cached_input"]
-            + usage.get("output_token_count", 0) * PRICE_PER_M["output"]) / 1e6
+    return (fresh * price["input"] + cached * price["cached_input"]
+            + usage.get("output_token_count", 0) * price["output"]) / 1e6
 
 
 class Run:
@@ -191,9 +196,10 @@ class Run:
         return self.snapshot()
 
     def snapshot(self) -> dict:
-        cost = estimate_cost(self.usage)
+        cost = estimate_cost(self.usage, self.record["model"])
         return self.record | {"events": self.ctx.events, "retrieved_chunks": self.ctx.retrieved_chunks,
-                              "awaiting_approval": bool(self.pending), "usage": self.usage | {"est_cost_usd": round(cost, 5)}}
+                              "awaiting_approval": bool(self.pending),
+                              "usage": self.usage | {"est_cost_usd": None if cost is None else round(cost, 5)}}
 
 
 WRITE_NAMES = {t.name for t in tools.WRITE_TOOLS}

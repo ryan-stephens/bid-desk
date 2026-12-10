@@ -149,6 +149,8 @@ async def approve(run_id: str, body: Approval, request: Request):
         return await asyncio.to_thread(approvals.resolve_restored, row, body.approve)
     except approvals.AlreadyResolved:
         raise HTTPException(409, "this run was already approved or rejected")
+    except approvals.Expired:
+        raise HTTPException(410, "this proposal is too old to approve: start a new run")
 
 
 def _stored(run_id: str) -> dict | None:
