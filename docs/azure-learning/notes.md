@@ -304,3 +304,49 @@ Sources: function calling (10-minute expiry): https://learn.microsoft.com/azure/
 - A separate judge deployment, so evaluations can't throttle production? It's an Azure change (pay per token, no standing cost); it could be a GPT-5.6 model for the composite evaluators.
 - Why did `tool_call_accuracy` give Foundry ITB-1005 a 3? That's the invitation with the planted injection. The reason text is in `.runs/evals/`; worth reading before trusting it either way.
 - A custom (rubric or code) evaluator that checks provenance, so the citation check also appears in the portal next to the built-in scores.
+
+### Lesson 5 follow-ups (2026-12-10)
+- **ITB-1005 `tool_call_accuracy` = 3 was correct.** The run called `get_price_history(PM-101, NE)` twice with identical arguments ("Relevant but Inefficient"). It has nothing to do with the injection. Our code gates never measure wasted calls, so this is a real addition from the judge.
+- **Code-based custom evaluator** (`citation_grader.py`, registered as `bid_desk_citation_provenance` v1):
+  - It's a `grade(sample, item) -> 0..1` function that Foundry runs in a sandbox: no network, a short package list, no LLM, no judge tokens.
+  - The same file runs in our tests, and it agrees with `grounding.check` on every recorded run. So the rule is defined once and can be reported in the portal.
+  - Registering it uses a preview API and needs the opt-in header `Foundry-Features: Evaluations=V1Preview`.
+  - **Running it failed with 401:** it needs `Microsoft.CognitiveServices/accounts/OpenAI/evals/write` at **account** scope. Custom evaluators go through the Azure OpenAI evals API on the account, while the built-in judges didn't. Cognitive Services OpenAI User doesn't include that action; Foundry User at account scope does (as the docs say). Waiting on approval to add it.
+- **Separate judge deployment** `gpt-4.1-mini-judge` (100K TPM, pay per token, no standing cost). Evaluations can no longer use up production's 30K TPM.
+  - GPT-5.6 (recommended for the composite evaluators) has **zero quota** on this subscription, so we'd need a quota request first.
+  - `run_foundry_eval.py` uses `EVAL_JUDGE_MODEL`, which defaults to the judge deployment.
+- **`gpt-4.1-mini` retires on 2027-04-14** (seen in `az cognitiveservices account list-models`). The app's model needs a migration before then. The evaluation harness built here is exactly the tool for comparing a replacement model.
+- **Orphan agent version 3 deleted** (`agents.delete_version`). Versions 2 (current) and 1 remain. It had also been the "latest" version, so it was what the portal showed by default.
+- **Protected trace content table: not enabled.** It's a preview feature needing a subscription feature registration, and the data here is synthetic. With real customer documents, make this decision before turning on server-side tracing.
+
+## Lesson 6: approvals that survive a restart (2026-12-10)
+
+**The gap.** A Live run that proposed a calendar write waited only in process memory. A new revision, scale-to-zero (`minReplicas: 0`) or a crash lost it, and approving then returned "unknown run".
+
+**The fix** (`approvals.py`, table `dbo.pending_approval`):
+- **The proposal is stored in Azure SQL when it's made:** run, ITB, requesting user, backend, the proposed `{tool, arguments}`, and a snapshot of the run.
+- **The decision is claimed atomically** with `UPDATE … SET resolved_at = … WHERE run_id = ? AND requested_by = ? AND resolved_at IS NULL`.
+  - Only the request whose UPDATE changes one row goes on to write. A second click, another replica or a retry gets **409**.
+  - This is optimistic concurrency done in one statement, with no locks held while a human decides.
+- **A run lost from memory** is served from SQL (`restored: true`) and decided by code. The write is validated as always, since an approval is never input validation. The agent follow-up is skipped, as it was always best-effort.
+- **Least privilege:** the app gets `INSERT, UPDATE` on that one table, and still has no DELETE anywhere.
+- **If saving fails, the run carries on.** The error is logged and the run works from memory as before; it just won't survive a restart.
+
+**Rollout order for a schema change on a live system:**
+1. Ship the code with the flag off (`BIDDESK_PERSIST_APPROVALS`, default `0`).
+2. Run the additive migration (`scripts/migrate_sql.py`, which checks before it creates). `seed_sql.py` drops every table, including the bid calendar, so it's never run on the live database.
+3. Turn the flag on in Bicep, which creates a new revision.
+
+At no point does the app expect a table that isn't there.
+
+**Verified live:**
+- ITB-1001 in Live mode came out BID, 4/4 citations, $0.012, waiting for approval.
+- I restarted the revision (`az containerapp revision restart`). The status endpoint then returned the run from SQL with `restored: true`.
+- Reject returned 200 with no writes; a second approve returned **409**.
+- The SQL row shows one decision, and the calendar has no row for the run.
+
+**Seen along the way:** the first Live POST right after deactivating the old revision returned a 404 that wasn't from our API (an ingress page, not our JSON). A retry seconds later worked. Deactivate superseded revisions only after traffic has moved and settled, which is what the CI workflow already does.
+
+### Open questions
+- Expire stale proposals? A pending row older than N days could be marked expired. Nothing does that today.
+- For the Foundry backend, the stored conversation id plus call id could let a restored approval still send the result back to the agent. We saw no 10-minute expiry earlier, so it might work.
