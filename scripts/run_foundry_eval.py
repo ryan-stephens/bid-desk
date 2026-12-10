@@ -1,4 +1,4 @@
-"""Score recorded runs with Foundry's built-in agent evaluators (LLM judge = our model deployment).
+"""Score recorded runs with Foundry's built-in agent evaluators (LLM judge = our gpt-4.1-mini-judge deployment).
 
     uv run python scripts/run_foundry_eval.py .runs/compare/foundry/ITB-1001.json [more run files...]
 
@@ -20,24 +20,34 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from azure.ai.projects import AIProjectClient  # noqa: E402
 
 from biddesk.config import credential, settings  # noqa: E402
-from biddesk.foundry_evals import EVALUATORS, ITEM_SCHEMA, load_items, testing_criteria  # noqa: E402
+from biddesk.foundry_evals import (EVALUATORS, ITEM_SCHEMA, citation_criterion, load_items,  # noqa: E402
+                                   register_citation_evaluator, testing_criteria)
 
 
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("runs", nargs="+", type=Path)
     ap.add_argument("--name", default="bid-desk-recorded-runs")
-    ap.add_argument("--only", nargs="+", choices=EVALUATORS, default=list(EVALUATORS))
+    ap.add_argument("--only", nargs="*", choices=EVALUATORS, default=list(EVALUATORS),
+                    help="built-in LLM-judge evaluators to run (none: --only with no names)")
+    ap.add_argument("--citations", action="store_true",
+                    help="also run our code-based citation provenance evaluator (registers a new version; no judge tokens)")
     args = ap.parse_args()
 
     items = load_items(args.runs)
     project = AIProjectClient(endpoint=settings.foundry_project_endpoint, credential=credential())
     client = project.get_openai_client()
+    criteria = testing_criteria(settings.judge_model, tuple(args.only))
+    columns = list(args.only)
+    if args.citations:
+        print(f"citation evaluator version {register_citation_evaluator(project)}")
+        criteria.append(citation_criterion(settings.judge_model))
+        columns.append("citation_provenance")
 
     ev = client.evals.create(
         name=args.name,
         data_source_config={"type": "custom", "item_schema": ITEM_SCHEMA, "include_sample_schema": False},
-        testing_criteria=testing_criteria(settings.chat_model, tuple(args.only)),
+        testing_criteria=criteria,
     )
     run = client.evals.runs.create(
         eval_id=ev.id,
@@ -45,7 +55,7 @@ def main() -> None:
         data_source={"type": "jsonl", "source": {"type": "file_content",
                                                   "content": [{"item": i} for i in items]}},
     )
-    print(f"eval {ev.id}  run {run.id}  judge {settings.chat_model}  rows {len(items)}")
+    print(f"eval {ev.id}  run {run.id}  judge {settings.judge_model}  rows {len(items)}")
 
     t0 = time.time()
     while run.status not in ("completed", "failed", "canceled"):
@@ -61,12 +71,12 @@ def main() -> None:
     dest.write_text(json.dumps({"eval_id": ev.id, "run": run.model_dump(), "items": out}, indent=2, default=str),
                     encoding="utf-8")
 
-    print(f"\n{'row':24s}" + "".join(f"{e[:22]:>24s}" for e in args.only))
+    print(f"\n{'row':24s}" + "".join(f"{e[:22]:>24s}" for e in columns))
     for o in out:
         item = o["datasource_item"]
         by = {r["name"]: r for r in o["results"]}
         cells = []
-        for e in args.only:
+        for e in columns:
             r = by.get(e, {})
             score = r.get("score")
             # passed=None means the judge call itself failed (e.g. a 429 from our deployment): not a verdict.

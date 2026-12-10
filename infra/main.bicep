@@ -15,6 +15,8 @@ param chatModel string = 'gpt-4.1-mini'
 param chatModelVersion string = '2025-04-14'
 @description('Thousands of tokens per minute. The instant cost ceiling on model spend.')
 param chatCapacityK int = 30
+@description('Tokens-per-minute (thousands) for the evaluation judge deployment. Pay per token; no standing cost.')
+param judgeCapacityK int = 100
 
 @description('0 = scale to zero ($0 idle, ~30 s cold start). 1 = always warm, ~$0.39/day idle at 0.5 vCPU + 1 GiB. Day to day, .github/workflows/demo-scale.yml changes it.')
 @allowed([0, 1])
@@ -161,7 +163,21 @@ resource embed 'Microsoft.CognitiveServices/accounts/deployments@2025-06-01' = {
   }
 }
 
-// ---------- AI Search (Free tier: API keys only, so the admin key lives in Key Vault) ----------
+// Evaluation judge (Lesson 5): same model, its own deployment and TPM quota, so a batch evaluation's
+// parallel judge calls can't exhaust the quota production Live mode runs on. GPT-5.6 (recommended for
+// composite evaluators) has zero quota on this subscription; switch here if that changes.
+resource judge 'Microsoft.CognitiveServices/accounts/deployments@2025-06-01' = {
+  parent: foundry
+  name: '${chatModel}-judge'
+  dependsOn: [ embed ] // deployments on one account must be created one at a time
+  sku: { name: 'GlobalStandard', capacity: judgeCapacityK }
+  properties: {
+    model: { format: 'OpenAI', name: chatModel, version: chatModelVersion }
+    versionUpgradeOption: 'NoAutoUpgrade'
+  }
+}
+
+// ---------- AI Search (Free tier; Entra/RBAC only, keys disabled) ----------
 resource search 'Microsoft.Search/searchServices@2023-11-01' = {
   name: 'srch-biddesk-${suffix}'
   location: location
@@ -289,6 +305,8 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = {
             { name: 'AZURE_CLIENT_ID', value: appId.properties.clientId }
             { name: 'AZURE_OPENAI_ENDPOINT', value: 'https://${foundry.properties.customSubDomainName}.openai.azure.com/' }
             { name: 'AZURE_OPENAI_CHAT_MODEL', value: chat.name }
+            // Proposals awaiting approval are kept in dbo.pending_approval (scripts/migrate_sql.py) so they survive a restart.
+            { name: 'BIDDESK_PERSIST_APPROVALS', value: '1' }
             { name: 'AZURE_OPENAI_EMBED_MODEL', value: embed.name }
             { name: 'SEARCH_ENDPOINT', value: 'https://${search.name}.search.windows.net' }
             { name: 'KEY_VAULT_URI', value: kv.properties.vaultUri }
