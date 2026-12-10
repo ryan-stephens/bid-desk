@@ -232,3 +232,13 @@ Sources: function calling (10-minute expiry): https://learn.microsoft.com/azure/
 - Is a Basic tier with a vectorizer (hybrid plus semantic rerank in the knowledge base) worth the monthly cost? It needs a measured retrieval comparison first, ideally with labelled relevant chunks per query, since we have none yet.
 - Remove the `search-admin-key` Key Vault secret and set `disableLocalAuth: true` once this branch's image is deployed (the new code reads no key).
 - Should an empty retrieval tell the model something explicit ("no matching spec text for this state")? That would discourage inventing citations.
+
+### Lesson 4 follow-up: merge, deploy, retire the Search key (2026-12-09)
+- PR #1 was merged to main, and CI deployed revision `ca-biddesk--ga2aba1a` (image `a2aba1a`). The smoke test passed and the old revision was deactivated. Production still uses `framework` and `index`.
+- The CI smoke test only checks Replay, which makes no Azure calls, so it can't catch a broken Search auth change. Checked from outside instead: `id-biddesk-app` has Search Index Data Reader, `AZURE_CLIENT_ID` is set, and the revision started cleanly. A full end-to-end check needs one Live run.
+- A managed identity can't be looked up with `az role assignment list --assignee` when Graph lookup fails. List the assignments at the scope and match on `principalId` instead.
+- **Cognitive Services OpenAI User stays** while `framework` is the default backend, because that backend calls models with it. Retire it only after switching to `foundry`.
+- Retiring the Search key (Bicep change prepared, **not deployed yet**):
+  - Set `disableLocalAuth: true` and remove `authOptions`. The ARM schema rejects `authOptions` when local auth is off.
+  - Remove the `search-admin-key` secret resource. Incremental deployments never delete anything, so the existing Key Vault secret needs an explicit `az keyvault secret delete` (soft delete keeps it recoverable).
+  - Admin keys can be disabled but not deleted: they still exist, and the service refuses them.
