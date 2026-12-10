@@ -30,6 +30,10 @@ class Settings:
     persist_approvals: bool = os.environ.get("BIDDESK_PERSIST_APPROVALS", "0") == "1"
     # A stored proposal can't be APPROVED after this many hours: prices, crew capacity and the
     # invitation may have moved on, so the run has to be redone. Rejecting stays allowed (it writes nothing).
+    # Some models (gpt-oss-120b, seen 2026-12) stop calling tools when a JSON schema is forced in the
+    # same request: they write the tool's name into the fields instead. With this on, research runs
+    # with tools and no schema, then one more turn asks for the Assessment with tools switched off.
+    schema_after_tools: bool = os.environ.get("BIDDESK_SCHEMA_AFTER_TOOLS", "0") == "1"
     approval_ttl_hours: float = float(os.environ.get("BIDDESK_APPROVAL_TTL_HOURS", "72"))
     appinsights: str = os.environ.get("APPLICATIONINSIGHTS_CONNECTION_STRING", "")
     # Comma-separated sign-in names allowed to run live mode (Easy Auth principal name).

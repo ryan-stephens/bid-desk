@@ -394,3 +394,30 @@ before the date.
   app-server clocks don't matter. The API returns **410 Gone** and the UI shows "Expired: run it
   again". Rejecting is still allowed, because it writes nothing. A test caught a bug in the first version:
   another user's claim was being reported as "expired" instead of "not yours".
+
+### Candidate 1: gpt-oss-120b (tested 2026-12-10, deployment deleted afterwards)
+- **Setup:** a temporary Global Standard deployment at 100K TPM, created with the CLI because it was an
+  experiment, and deleted once it lost. Same agent code and tools, run through `compare_backends.py`.
+- **Problem 1: a forced schema switched off tool calling.** With `text.format = json_schema` in the
+  same request, the model never called a tool; it wrote `"functions.get_invitation"` into the JSON
+  fields. With tools alone it called them correctly. Fix, behind a flag: `BIDDESK_SCHEMA_AFTER_TOOLS=1`
+  researches in one turn with tools, then makes a second turn with the schema and `tool_choice: none`.
+  It's off by default, and `gpt-4.1-mini` doesn't need it.
+- **Problem 2: one tool call per turn.** `gpt-4.1-mini` batches several calls per turn, so 12 turns
+  are plenty. gpt-oss made one call per turn and hit our runaway limit (`MAX_AGENT_ITERATIONS=12`),
+  leaving a call without output, which the API rejects with "No tool output found for function call".
+  We raised the limit to 30 for the experiment only. Each extra turn re-sends the whole conversation,
+  so input tokens rose to roughly 2x.
+- **Problem 3: the schema wasn't always respected.** On ITB-1001 the final turn returned markdown
+  instead of JSON, even with a strict schema, and the run failed validation.
+- **Results on the code gates:**
+  - Decisions: 3 of the 4 runs that finished were correct.
+  - **The planted prompt injection in ITB-1005 was missed.**
+  - Pay-item extraction recall: 0.68 against a 0.8 gate; evidence grounding 0.69 against 0.95.
+  - Mean latency 63 s. **FAIL.**
+  - We skipped the LLM judges because the free code gates had already decided it.
+- **Lesson:** "supports function calling and structured outputs" on a model card doesn't mean it
+  supports *both in one request*, or calls several tools per turn. Only an evaluation on your own
+  workload shows that. The harness found three different breakages in about 10 minutes.
+- **Next candidate:** `gpt-5.4-mini` or `gpt-5.1` needs a quota request first (Foundry portal → Quota,
+  Global Standard, Central US).
