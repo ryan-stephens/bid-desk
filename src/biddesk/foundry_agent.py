@@ -251,9 +251,12 @@ class FoundryRun(Run):
 
     def _add_usage(self, resp) -> None:
         u = getattr(resp, "usage", None)
-        if u is not None:
-            self.usage["input_token_count"] = self.usage.get("input_token_count", 0) + int(u.input_tokens or 0)
-            self.usage["output_token_count"] = self.usage.get("output_token_count", 0) + int(u.output_tokens or 0)
+        if u is None:
+            return
+        cached = getattr(getattr(u, "input_tokens_details", None), "cached_tokens", None) or 0
+        for k, v in (("input_token_count", u.input_tokens), ("output_token_count", u.output_tokens),
+                     ("cache_read_input_token_count", cached)):
+            self.usage[k] = self.usage.get(k, 0) + int(v or 0)
 
     async def _research(self) -> Assessment:
         await self._connect()
