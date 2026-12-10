@@ -1,0 +1,391 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Azure AI field guide</title>
+<meta name="claude:search" content="A visual study guide to building AI apps on Microsoft Azure, taught through one worked example app. Diagrams of the Azure AI stack and a request's path through Foundry agents, AI Search, SQL and App Insights, followed by sections on identity, retrieval, evaluation, models, delivery and cost, each with self-check questions. Reads like a newspaper explainer or an engineer's onboarding handbook.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Source+Serif+4:opsz,wght@8..60,600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: an onboarding handbook for a new AI engineer, dense but calm
+   IDEA a newspaper's explainer page: finding first, ruled panels, one annotated route
+   PICTURE the request path drawn as one route through Azure services, zones as colour fields
+   COLOUR white, ink #121212, red #e3120b for "our code decides", slate #2e6f8e for Azure, pale #e3ecf0 panels
+   TYPE Source Serif 4 600 headings + Inter text
+   LAYOUT red tab and headline across the top, full-width route figure, then ruled sections with self-checks */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#10191e);--ink:light-dark(#121212,#e9eef1);--mute:light-dark(#4a5560,#a9b6bf);--red:light-dark(#e3120b,#ff5a4f);--slate:light-dark(#2e6f8e,#7fbad6);--panel:light-dark(#e3ecf0,#18262e);--rule:light-dark(#c9d3d9,#2b3b45);--code:light-dark(#f3f6f8,#15222a)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Source Serif 4",Georgia,serif;font-weight:600;line-height:1.1;letter-spacing:-.02em;text-wrap:balance;margin:0}
+h1{font-size:clamp(34px,5vw,52px)}
+h2{font-size:clamp(26px,3vw,34px);margin-bottom:10px}
+h3{font-size:19px;margin:18px 0 6px}
+p{margin:0 0 12px;max-width:70ch}
+a{color:var(--slate)}
+code{font:14px/1.4 ui-monospace,Consolas,monospace;background:var(--code);padding:1px 5px;border-radius:3px;overflow-wrap:anywhere}
+.wrap{max-width:1240px;margin:0 auto}
+.band{padding-block:clamp(28px,4vw,56px);padding-left:max(5vw,16px);padding-right:max(5vw,16px)}
+.tab{display:inline-block;background:var(--red);color:#fff;font-weight:600;font-size:14px;padding:4px 10px;margin-bottom:14px}
+.lede{font-size:18px;color:var(--mute);max-width:62ch;margin-top:12px}
+nav.scroll{display:flex;gap:6px;overflow-x:auto;padding:10px max(5vw,16px);border-block:1px solid var(--rule);background:var(--bg);white-space:nowrap}
+nav.scroll a{flex:none;text-decoration:none;color:var(--ink);font-size:14px;padding:10px 12px;border-radius:4px}
+nav.scroll a:hover,nav.scroll a:focus-visible{background:var(--panel);outline:none}
+@media(min-width:900px){nav.scroll{position:sticky;top:0;z-index:5}}
+figure{margin:18px 0 0}
+figcaption{font-size:14px;color:var(--mute);margin-top:8px;max-width:80ch}
+.figwrap{overflow-x:auto;border:1px solid var(--rule);background:var(--bg)}
+.figwrap svg{display:block;width:100%;min-width:760px;height:auto;color:var(--ink)}
+svg text{font-family:Inter,system-ui,sans-serif;font-size:13px;fill:currentColor}
+svg .t-s{font-size:12px;fill:var(--mute)}
+svg .t-b{font-weight:600}
+section{border-top:1px solid var(--rule)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr));gap:18px 28px;margin-top:8px}
+.panel{background:var(--panel);padding:16px 18px;border-radius:4px}
+.panel h3{margin-top:0}
+.panel ul{margin:0;padding-left:18px}
+.panel li{margin-bottom:6px}
+.k{font-weight:600;color:var(--red)}
+ul.tight{padding-left:18px;margin:0 0 12px}
+ul.tight li{margin-bottom:6px;max-width:75ch}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--rule);vertical-align:top}
+th{font-weight:600;font-size:14px;color:var(--mute);border-bottom:2px solid var(--ink)}
+td.n{white-space:nowrap;text-align:right;font-variant-numeric:tabular-nums}
+.qs{margin-top:16px;border-top:2px solid var(--ink);padding-top:10px}
+.qs h3{margin-top:0}
+details{border-bottom:1px solid var(--rule);padding:10px 0}
+summary{cursor:pointer;font-weight:500;min-height:28px;list-style-position:outside}
+summary:focus-visible{outline:2px solid var(--slate);outline-offset:2px}
+details p{margin:8px 0 0;color:var(--mute)}
+.rules{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr));gap:0;border:2px solid var(--red)}
+.rules div{padding:14px 16px;border-right:1px solid var(--rule)}
+.rules b{display:block;font-family:"Source Serif 4",Georgia,serif;font-size:19px;margin-bottom:4px}
+.note{font-size:14px;color:var(--mute)}
+.btn{font:inherit;font-size:14px;min-height:44px;padding:0 16px;border:1px solid var(--ink);background:var(--bg);color:var(--ink);border-radius:4px;cursor:pointer}
+.btn:focus-visible{outline:2px solid var(--slate);outline-offset:2px}
+@media(max-width:600px){table{font-size:13px}th,td{padding:6px 4px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--rule)}.stack td{display:flex;justify-content:space-between;gap:12px;border:0;padding:3px 0}.stack td::before{content:attr(data-l);font-weight:600;color:var(--mute);flex:none}.stack td:empty{display:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<header class="band"><div class="wrap">
+  <span class="tab">Day-one review</span>
+  <h1>An Azure AI app is a model you rent, wrapped in identity, data and evidence you own</h1>
+  <p class="lede">Everything below is taught from Bid Desk, the invitation-to-bid agent we upgraded to Microsoft Foundry. Each section says what the piece is, what we did with it, what bit us, and ends with questions to answer out loud before you open the answers.</p>
+</div></header>
+
+<nav class="scroll" aria-label="Sections">
+  <a href="#path">Request path</a><a href="#stack">The stack</a><a href="#foundry">Foundry</a><a href="#identity">Identity</a><a href="#agents">Agents</a><a href="#retrieval">Retrieval</a><a href="#observe">Observability</a><a href="#evals">Evaluation</a><a href="#models">Models and quota</a><a href="#delivery">Delivery</a><a href="#cost">Cost</a><a href="#next">Not yet touched</a><a href="#gotchas">Gotchas</a><a href="#dayone">Day one</a>
+</nav>
+
+<section id="path" class="band" style="border-top:0"><div class="wrap">
+  <h2>One request, eleven stops: the model only ever proposes</h2>
+  <p>Follow a single live run. Azure services are slate; the red stops are where <em>our code</em> decides. The model reads, suggests and drafts, but every claim, decision and write passes through code we own.</p>
+  <figure>
+    <div class="figwrap">
+    <svg viewBox="0 0 1200 430" role="img" aria-label="Request path: browser, Easy Auth, Container App, Foundry agent, tools on SQL and AI Search, grounding check, rules decide, human approval, validated write, with traces flowing to App Insights.">
+      <defs>
+        <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
+      </defs>
+      <rect x="0" y="0" width="1200" height="60" fill="var(--panel)"/>
+      <text x="20" y="36" class="t-b">Your users</text>
+      <rect x="0" y="60" width="1200" height="230" fill="none"/>
+      <rect x="150" y="70" width="900" height="210" fill="var(--panel)" opacity=".55"/>
+      <text x="166" y="268" class="t-s">Container Apps environment (scale to zero) · the app runs as managed identity id-biddesk-app</text>
+      <rect x="0" y="300" width="1200" height="130" fill="var(--panel)"/>
+      <text x="20" y="326" class="t-b">Azure services it calls (no keys: Entra tokens + RBAC)</text>
+      <path id="route" d="M70 160 H1130" fill="none" stroke="var(--slate)" stroke-width="10" stroke-linecap="round"/>
+      <g id="stops"></g>
+      <circle id="token" cx="70" cy="160" r="7" fill="var(--red)" stroke="var(--bg)" stroke-width="3"/>
+      <g fill="none" stroke="currentColor" stroke-width="1.4">
+        <path d="M330 176 V350" marker-end="url(#ar)"/><path d="M460 176 V350" marker-end="url(#ar)"/><path d="M460 176 L560 350" marker-end="url(#ar)"/><path d="M1030 176 V350" marker-end="url(#ar)"/>
+        <path d="M1130 176 L760 350" stroke-dasharray="4 4" marker-end="url(#ar)"/>
+      </g>
+      <g id="svc"></g>
+    </svg>
+    </div>
+    <figcaption>Stops 1–3 are platform; 4–5 are a loop (the agent asks, our code runs the tool and answers); 6–9 are guardrails in code; traces from every stop, including Foundry's own spans, land in one App Insights trace.</figcaption>
+  </figure>
+  <div class="scroll" style="margin-top:18px">
+  <table class="stack">
+    <thead><tr><th>#</th><th>Stop</th><th>What happens</th><th>Azure concept</th></tr></thead>
+    <tbody id="steps"></tbody>
+  </table>
+  </div>
+  <div class="rules" style="margin-top:22px">
+    <div><b>Grounding stays in code</b>Quotes are matched against the source document; citations against this run's search results.</div>
+    <div><b>Code decides</b>BID / REVIEW / NO-BID come from rules over extracted facts, never from the model.</div>
+    <div><b>Humans approve writes</b>The calendar write is held, shown, claimed atomically, then validated by code.</div>
+    <div><b>Replay needs no model</b>Recorded runs replay with zero calls, so the demo outlives the model.</div>
+  </div>
+</div></section>
+
+<section id="stack" class="band"><div class="wrap">
+  <h2>The stack has six layers, and identity runs through all of them</h2>
+  <div class="grid">
+    <div class="panel"><h3>Compute</h3><ul><li><b>Container Apps</b>: containers without Kubernetes chores. Revisions, traffic split, scale to zero.</li><li><b>Easy Auth</b>: sign-in handled by the platform in front of your app; your code reads a header.</li><li><b>Container Registry</b>: where CI pushes images; the app pulls with its identity (AcrPull).</li></ul></div>
+    <div class="panel"><h3>AI platform: Microsoft Foundry</h3><ul><li><b>Account</b> (resource kind AIServices) holds <b>model deployments</b>.</li><li><b>Project</b> holds agents, conversations, connections, evaluations.</li><li>Models are called through the OpenAI-compatible <b>Responses API</b>.</li></ul></div>
+    <div class="panel"><h3>Data</h3><ul><li><b>Azure AI Search</b>: index of spec chunks, keyword + vector (hybrid) queries.</li><li><b>Azure SQL</b> (serverless, auto-pause): business data, bid calendar, pending approvals.</li><li><b>Key Vault</b>: secrets that can't be avoided. Ours is down to one.</li></ul></div>
+    <div class="panel"><h3>Observability</h3><ul><li><b>OpenTelemetry</b> in the app, exported to <b>Application Insights</b>.</li><li>Stored in a <b>Log Analytics</b> workspace, queried with <b>KQL</b>, capped per day.</li><li>Foundry writes its server-side agent spans to the same place via a project connection.</li></ul></div>
+    <div class="panel"><h3>Delivery</h3><ul><li><b>Bicep</b>: the whole environment as code; <code>what-if</code> previews changes.</li><li><b>GitHub Actions</b> signs in to Azure with <b>OIDC</b> (federated credential), no secret stored.</li><li>Each deploy is a new <b>revision</b>; rollback is moving traffic back.</li></ul></div>
+    <div class="panel"><h3>Identity: Microsoft Entra ID</h3><ul><li><b>Managed identity</b> for the app and for CI; <code>DefaultAzureCredential</code> in code.</li><li><b>RBAC</b> role assignments at a <b>scope</b>: subscription, group, resource, or child (a Foundry project).</li><li>Local auth (keys) switched off on every service that allows it.</li></ul></div>
+  </div>
+</div></section>
+
+<section id="foundry" class="band"><div class="wrap">
+  <h2>Foundry is an account with deployments, and projects where agent work lives</h2>
+  <div class="grid">
+    <figure style="margin:0">
+      <div class="figwrap"><svg viewBox="0 0 560 330" role="img" aria-label="Foundry resource model: account holds deployments; project inside holds agents with versions, conversations, connections and evaluations." style="min-width:0">
+        <rect x="10" y="10" width="540" height="310" fill="none" stroke="var(--slate)" stroke-width="2"/>
+        <text x="24" y="34" class="t-b">Foundry account (AIServices)</text>
+        <text x="24" y="52" class="t-s">endpoint *.openai.azure.com · quota is per model, region, SKU</text>
+        <g id="deps"></g>
+        <rect x="190" y="70" width="345" height="235" fill="var(--panel)" stroke="var(--slate)"/>
+        <text x="204" y="94" class="t-b">Project "bid-desk"</text>
+        <text x="204" y="112" class="t-s">…services.ai.azure.com/api/projects/bid-desk</text>
+        <g id="proj"></g>
+      </svg></div>
+      <figcaption>Two endpoints: the account's for plain model calls and embeddings, the project's for agents, conversations and evaluations.</figcaption>
+    </figure>
+    <div>
+      <h3>Words to use precisely</h3>
+      <ul class="tight">
+        <li><b>Model vs deployment.</b> You call a <em>deployment</em> by its name. It pins a model, a version, a SKU (Global Standard, Data Zone, Provisioned) and a capacity in tokens per minute.</li>
+        <li><b>Prompt agent.</b> A stored, <span class="k">versioned</span> definition: model, instructions, temperature, tools, output schema. Versions are immutable; change anything and you get a new one.</li>
+        <li><b>Conversation.</b> Server-side history of items (messages, tool calls, outputs). Ours keep 60 days, then delete themselves.</li>
+        <li><b>Connection.</b> The project's record of an outside resource and how to authenticate to it (we connected App Insights with the project's own identity).</li>
+        <li><b>Foundry (new) vs classic.</b> Docs and portal come in two flavours. Check the banner on a Learn page before copying steps.</li>
+      </ul>
+    </div>
+  </div>
+  <div class="qs"><h3>Check yourself</h3>
+    <details><summary>Why did we pin <code>versionUpgradeOption: NoAutoUpgrade</code> on deployments?</summary><p>So the model under the app never changes silently. An upgrade becomes a deliberate change you evaluate first, the same discipline as pinning a package version.</p></details>
+    <details><summary>Which settings can a single call override on a prompt agent, and which are locked?</summary><p>Locked to the version: instructions, temperature, the output format. Per call you can still set things like max output tokens and tool choice. We confirmed this live; the service rejects a locked parameter when an agent is named.</p></details>
+    <details><summary>Why did a second, separate "judge" deployment matter?</summary><p>Quota and rate limits are per deployment. Evaluations fire judge calls in parallel and throttled production (429s) while sharing one deployment; a separate one isolates them.</p></details>
+  </div>
+</div></section>
+
+<section id="identity" class="band"><div class="wrap">
+  <h2>No keys anywhere: every call is an Entra token checked against a role at a scope</h2>
+  <p>A <b>managed identity</b> is an identity Azure gives a resource. Code asks <code>DefaultAzureCredential</code> for a token (in the container it comes from the identity endpoint, on your laptop from <code>az login</code>), and the target service checks a <b>role assignment</b>. Roles split into the <b>control plane</b> (manage the resource) and the <b>data plane</b> (use what's inside). Owner can't read your search index.</p>
+  <div class="scroll"><table class="stack">
+    <thead><tr><th>Who</th><th>Role</th><th>Scope</th><th>Why</th></tr></thead>
+    <tbody id="roles"></tbody>
+  </table></div>
+  <div class="qs"><h3>Check yourself</h3>
+    <details><summary>The custom evaluator returned 401 although you were Foundry User on the project. Why?</summary><p>It used a different API that checks a permission at the <em>account</em> scope. Same role, wrong scope. The fix was the same role assigned one level up, which took effect immediately.</p></details>
+    <details><summary>What does <code>disableLocalAuth: true</code> do, and what had to go with it on Search?</summary><p>It refuses API keys so only Entra tokens work. On Search, <code>authOptions</code> must be removed in the same change, and admin keys can be disabled but never deleted.</p></details>
+    <details><summary>How does SQL authorise a managed identity?</summary><p>As a contained database user created from the identity, with GRANTs on exactly the tables it needs. Ours can insert and update approvals but can't delete them.</p></details>
+  </div>
+</div></section>
+
+<section id="agents" class="band"><div class="wrap">
+  <h2>The agent loop: the model asks for a tool, our code runs it and answers</h2>
+  <div class="grid">
+    <div>
+      <ul class="tight">
+        <li><b>Function tools</b> are JSON schemas on the agent. The model returns a <code>function_call</code>; our code runs it and sends back a <code>function_call_output</code>. Foundry never touches SQL or Search on our behalf.</li>
+        <li><b>Structured output</b>: a JSON schema (our <code>Assessment</code>) forces the final answer's shape, then Pydantic validates it.</li>
+        <li><b>Writes are held.</b> The write tool is visible to the model but only executes after a human approves, and only during the propose step. Writes attempted during research are refused and logged.</li>
+        <li><b>Runaway ceilings</b>: max turns, max tool calls, max seconds. Choose them knowingly: one candidate model called tools one per turn and hit ours.</li>
+        <li><b>Prompt injection</b>: a planted instruction in ITB-1005 is caught by the schema's <code>suspicious_content</code> field plus a rule that forces REVIEW. Detection is checked by evals every release.</li>
+      </ul>
+    </div>
+    <div class="panel"><h3>Two backends, one rulebook</h3>
+      <p><b>framework</b>: Microsoft Agent Framework runs the loop in our container; the agent definition is just code.</p>
+      <p><b>foundry</b> (production since 10 Dec 2026): the definition lives in Foundry as <code>bid-desk-triage:2</code>, conversations are stored there, traces and evaluations attach to it.</p>
+      <p class="note">Same tools, same checks, same decision code. The comparison on five golden invitations matched decisions 5/5; Foundry passed every gate, framework missed one on a false-source citation.</p>
+    </div>
+  </div>
+  <div class="qs"><h3>Check yourself</h3>
+    <details><summary>Why is the approval claimed with <code>UPDATE … WHERE resolved_at IS NULL</code>?</summary><p>Only one request can change that row, so two replicas, a double click or a retry can't write the calendar twice. The losing request gets 409. Expiry (72 hours) is checked in the same statement against the database clock.</p></details>
+    <details><summary>What changes, and what doesn't, when you switch the backend to Foundry?</summary><p>Where the agent's definition and conversation live, plus versioning, server traces and evaluations. Tool execution, grounding, the decision and the approval stay in our code.</p></details>
+  </div>
+</div></section>
+
+<section id="retrieval" class="band"><div class="wrap">
+  <h2>Retrieval: hybrid search finds chunks; code proves the citation came from them</h2>
+  <div class="grid">
+    <ul class="tight">
+      <li><b>Index</b>: spec documents split into chunks with an id, text and an embedding vector.</li>
+      <li><b>Hybrid query</b>: keyword (BM25) and vector similarity together, merged. Embeddings come from <code>text-embedding-3-small</code>.</li>
+      <li><b>Semantic ranker</b>: an optional re-rank of the top results by a language model (free tier quota on ours).</li>
+      <li><b>Foundry IQ knowledge bases</b>: agentic retrieval over Search. We built one and measured it: on the Free tier it had no vector search, agreed with ours on 42% of results, and we kept our own.</li>
+      <li><b>Filters</b> (our state filter) are enforced by code in the query, not left to the model.</li>
+    </ul>
+    <div class="panel"><h3>The finding that justifies the design</h3><p>On ITB-1003 the LLM judge scored groundedness 5 of 5. Our code found only 2 of 4 citations real: the claims were true, but they were credited to sources that search had never returned (once, to the invitation's own id).</p><p class="note">A judge checks "is this supported?". Code checks "did this source actually come back in this run?". Keep both.</p></div>
+  </div>
+</div></section>
+
+<section id="observe" class="band"><div class="wrap">
+  <h2>One trace per run, from the browser to the model and back</h2>
+  <p>Our app emits OpenTelemetry spans; Foundry emits its own (<code>invoke_agent</code>, <code>chat</code>, <code>execute_tool</code>). Because our client passes the W3C trace context, both sides share an <code>operation_Id</code>: the live check had 62 app spans and 12 Foundry spans in one trace.</p>
+  <pre style="background:var(--code);padding:14px;border-radius:4px"><code>union dependencies, requests
+| where operation_Id == "&lt;op&gt;"
+| summarize spans = count() by cloud_RoleName</code></pre>
+  <ul class="tight">
+    <li>Writing traces needs <b>Monitoring Metrics Publisher</b>; reading needs <b>Log Analytics Reader</b>. Different roles, often forgotten.</li>
+    <li>Server-side traces record prompt and tool content. Decide deliberately whether that is acceptable for real data.</li>
+    <li>Token counts in traces show the whole conversation re-sent every turn, mostly as cheaper cached input.</li>
+  </ul>
+</div></section>
+
+<section id="evals" class="band"><div class="wrap">
+  <h2>Evaluation is three layers; only the first one gates a release</h2>
+  <div class="grid">
+    <div class="panel"><h3>1 · Code gates (CI)</h3><p>Deterministic checks over recorded runs: decision accuracy, rule match, codes, extraction recall, evidence and citation validity, injection detected, zero safety violations. Fail any gate, the build fails. Free, instant, repeatable.</p></div>
+    <div class="panel"><h3>2 · Built-in judges (Foundry)</h3><p>An LLM scores tool call accuracy, tool output use, task adherence, groundedness (1–5). Good for behaviour code can't easily measure; costs tokens; reported, not gating.</p></div>
+    <div class="panel"><h3>3 · Custom evaluators</h3><p>Your own rule as a code evaluator (ours: citation provenance), shown next to the judges in the portal. Same logic as the CI check, zero tokens.</p></div>
+  </div>
+  <p style="margin-top:14px">Dataset mode fits apps whose tools run in their own code: you upload recorded conversations and the service scores them. Every evaluator must have every field it can use mapped, or the run is rejected before any judge is called.</p>
+</div></section>
+
+<section id="models" class="band"><div class="wrap">
+  <h2>Can you use model X? Three separate yeses: offered, quota, features</h2>
+  <div class="grid">
+    <div>
+      <ul class="tight">
+        <li><b>Offered</b> in your region and SKU: <code>az cognitiveservices account list-models</code>.</li>
+        <li><b>Quota</b> for your subscription: <code>az cognitiveservices usage list -l &lt;region&gt;</code>. Ours has 0 TPM for every GPT-5 model.</li>
+        <li><b>Quota tier</b>: subscriptions sit in a tier (Free, then 1–6) that rises with usage and payment history. Free Tier can't request increases. Ask your employer which tier they are on.</li>
+        <li><b>Features</b>: Responses API, function calling, structured output, and whether they work <em>together</em>.</li>
+        <li><b>Lifecycle</b>: GA → Legacy → Deprecated → Retired. <code>gpt-4.1-mini</code> retires 14 Apr 2027 with no listed replacement.</li>
+      </ul>
+    </div>
+    <div class="panel"><h3>What a candidate model taught us in ten minutes</h3>
+      <p><code>gpt-oss-120b</code> lists function calling and structured outputs. In practice: with a schema forced it stopped calling tools, it called tools one per turn (hitting our ceiling), and once returned markdown under a strict schema. It missed the planted injection.</p>
+      <p class="note">A model card is a claim. Your eval harness is the evidence.</p>
+    </div>
+  </div>
+</div></section>
+
+<section id="delivery" class="band"><div class="wrap">
+  <h2>Infrastructure is a file; production changes are revisions you can roll back</h2>
+  <ul class="tight">
+    <li><b>what-if</b> before every deploy. It shows the property diff, and it caught a script about to blank an allow-list.</li>
+    <li>A deployment re-applies <em>every</em> resource in the template; a hiccup on an unrelated one fails the whole run. Read <code>az deployment operation group list</code> before blaming your change.</li>
+    <li>Removing a resource from Bicep doesn't delete it. Deletion is a separate, deliberate step.</li>
+    <li><b>Environment config lives in infrastructure</b>, code defaults stay safe: production runs <code>agentBackend=foundry</code> from Bicep; tests and laptops default to framework.</li>
+    <li><b>Schema changes go expand → migrate → enable</b>: ship code with the flag off, add the table, then turn the flag on.</li>
+    <li>CI: tests and eval gates, then build the image, update the app with <code>--revision-suffix</code>, smoke-test, deactivate the old revision.</li>
+  </ul>
+</div></section>
+
+<section id="cost" class="band"><div class="wrap">
+  <h2>Idle cost is about $5 a month, and all of it is the registry</h2>
+  <div class="scroll"><table class="stack">
+    <thead><tr><th>Service</th><th>How it bills</th><th>Idle</th></tr></thead>
+    <tbody id="costs"></tbody>
+  </table></div>
+  <p class="note" style="margin-top:8px">Month to date on 10 Dec 2026 the whole group had cost $1.09. A live triage run costs about one cent.</p>
+</div></section>
+
+<section id="next" class="band"><div class="wrap">
+  <h2>What Bid Desk didn't teach you, and enterprises will ask about first</h2>
+  <div class="grid" id="gaps"></div>
+  <p class="note" style="margin-top:12px">Read the current Microsoft Learn page for each before your first design review; these areas move quickly and have "new" and "classic" versions.</p>
+</div></section>
+
+<section id="gotchas" class="band"><div class="wrap">
+  <h2>Twelve things that bit us, so they won't bite you</h2>
+  <div class="scroll"><table class="stack">
+    <thead><tr><th>Symptom</th><th>Cause</th><th>Habit</th></tr></thead>
+    <tbody id="bites"></tbody>
+  </table></div>
+</div></section>
+
+<section id="dayone" class="band"><div class="wrap">
+  <h2>Day one: questions to ask, and what to set up</h2>
+  <div class="grid">
+    <div class="panel"><h3>Ask the team</h3><ul id="ask"></ul></div>
+    <div class="panel"><h3>Set up on your machine</h3><ul id="setup"></ul></div>
+    <div class="panel"><h3>Habits that make you valuable fast</h3><ul id="habits"></ul></div>
+  </div>
+  <p style="margin-top:18px"><button class="btn" id="openAll" type="button">Open all answers</button></p>
+</div></section>
+
+<footer class="band note"><div class="wrap">Built from the Bid Desk learning notes in <code>docs/azure-learning/</code>. Figures are from our own runs, December 2026.</div></footer>
+
+<script>
+{
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const stops=[
+  [70,"1 Browser","slate"],[170,"2 Easy Auth","slate"],[250,"3 FastAPI","slate"],[330,"4 Agent turn","slate"],[460,"5 Tools","slate"],
+  [590,"6 Grounding","red"],[700,"7 Rules","red"],[810,"8 Proposal","red"],[920,"9 Approval","red"],[1030,"10 Write","red"],[1130,"11 Record","slate"]];
+document.getElementById("stops").innerHTML=stops.map(([x,l,c],i)=>`<circle cx="${x}" cy="160" r="13" fill="var(--bg)" stroke="var(--${c})" stroke-width="5"/><text x="${x}" y="${i%2?108:134}" text-anchor="middle" class="t-b">${l}</text>`).join("");
+const svc=[[330,"Foundry project","agent v2 · conversation"],[460,"Azure SQL","read tools"],[560,"AI Search","search_specs"],[1030,"Azure SQL","calendar · approvals"],[760,"App Insights","one trace"]];
+document.getElementById("svc").innerHTML=svc.map(([x,a,b])=>`<rect x="${x-62}" y="352" width="124" height="52" rx="3" fill="var(--bg)" stroke="var(--slate)" stroke-width="1.5"/><text x="${x}" y="374" text-anchor="middle" class="t-b">${a}</text><text x="${x}" y="392" text-anchor="middle" class="t-s">${b}</text>`).join("");
+const steps=[
+  ["1","Browser","A signed-in user starts a live run.","Container Apps ingress (HTTPS)"],
+  ["2","Easy Auth","The platform signs the user in with Entra ID and passes their name in a header; our code checks an allow-list.","Built-in authentication"],
+  ["3","FastAPI","Starts a run, records model, agent version, temperature.","App on a managed identity"],
+  ["4","Agent turn","Calls agent <code>bid-desk-triage:2</code> in a stored conversation via the Responses API.","Foundry Agent Service"],
+  ["5","Tools","The model asks for tools; our code runs them against SQL and AI Search and returns the output.","Function tools, RBAC data roles"],
+  ["6","Grounding","Every quote must appear in the invitation; every citation must be a chunk search returned in this run.","Code, not a service"],
+  ["7","Rules","Lead time, job value, service area, crew capacity, DBE goal, injection: code sets BID / REVIEW / NO-BID.","Code, not a service"],
+  ["8","Proposal","The agent drafts a calendar entry; the write is held and stored in SQL.","Durable state in Azure SQL"],
+  ["9","Approval","The same user approves or rejects; one conditional UPDATE claims it; it expires after 72 hours.","Optimistic concurrency"],
+  ["10","Write","Code validates the entry, then inserts it. A rejection writes nothing.","SQL grants: insert, update, no delete"],
+  ["11","Record","Run record kept for Replay; spans exported.","OpenTelemetry → App Insights"]];
+document.getElementById("steps").innerHTML=steps.map(r=>`<tr><td class="n">${r[0]}</td><td><b>${r[1]}</b></td><td>${r[2]}</td><td>${r[3]}</td></tr>`).join("");
+const deps=[["gpt-4.1-mini","app model · 30K TPM"],["gpt-4.1-mini-judge","evaluations · 100K"],["embedding-3-small","text-embedding · 50K"]];
+document.getElementById("deps").innerHTML=deps.map(([a,b],i)=>`<rect x="24" y="${78+i*76}" width="150" height="62" fill="var(--bg)" stroke="var(--slate)"/><text x="34" y="${102+i*76}" class="t-b" style="font-size:12px">${a}</text><text x="34" y="${122+i*76}" class="t-s">${b}</text>`).join("");
+const proj=[["Agent","bid-desk-triage v1, v2"],["Conversations","60-day retention"],["Connection","App Insights (project MI)"],["Evaluations","judges + custom"]];
+document.getElementById("proj").innerHTML=proj.map(([a,b],i)=>`<rect x="${204+(i%2)*164}" y="${128+Math.floor(i/2)*88}" width="152" height="74" fill="var(--bg)" stroke="var(--rule)"/><text x="${214+(i%2)*164}" y="${154+Math.floor(i/2)*88}" class="t-b">${a}</text><text x="${214+(i%2)*164}" y="${174+Math.floor(i/2)*88}" class="t-s">${b}</text>`).join("");
+const roles=[
+  ["App identity","Foundry User","Foundry project","Read and run the agent, conversations"],
+  ["App identity","Cognitive Services OpenAI User","Foundry account","Embeddings for search queries; framework backend"],
+  ["App identity","Search Index Data Reader","Search service","Query the index (data plane)"],
+  ["App identity","SQL contained user + GRANTs","Database / tables","Read tools; insert/update approvals and calendar"],
+  ["App identity","AcrPull","Container registry","Pull the image"],
+  ["App identity","Key Vault Secrets User","Key Vault","The one remaining secret"],
+  ["App identity","Monitoring Metrics Publisher","App Insights","Send telemetry (Entra-only ingestion)"],
+  ["You","Foundry User","Project and account","Agents; custom evaluators need account scope"],
+  ["You","Search Index Data Contributor, Search Service Contributor","Search service","Build indexes and knowledge bases"],
+  ["You","Log Analytics Reader","Workspace","Read traces in the portal"],
+  ["Project identity","Monitoring Metrics Publisher","App Insights","Write Foundry's server-side traces"],
+  ["CI identity","Contributor, AcrPush","Resource group, registry","Deploy and push images; signs in by OIDC, no secret"]];
+document.getElementById("roles").innerHTML=roles.map(r=>`<tr>${r.map((c,i)=>`<td>${i==1?"<b>"+esc(c)+"</b>":esc(c)}</td>`).join("")}</tr>`).join("");
+const costs=[["Container Registry, Basic","Per day, used or not","~$5/month"],["Foundry models","Per token (cached input cheaper)","$0"],["Container Apps","Per second while a replica runs; scales to zero","$0"],["Azure SQL serverless","Free offer, auto-pauses after 60 minutes","$0"],["AI Search, Free tier","Free (3 indexes, no SLA)","$0"],["Key Vault, Log Analytics","Per operation / per GB ingested, capped daily","≈$0"]];
+document.getElementById("costs").innerHTML=costs.map(r=>`<tr><td><b>${r[0]}</b></td><td>${r[1]}</td><td class="n">${r[2]}</td></tr>`).join("");
+const gaps=[
+  ["Content safety and guardrails","Foundry's content filters on every deployment, Prompt Shields for direct and indirect prompt injection, groundedness detection. Know which filters your deployments run and who may change them."],
+  ["Private networking","Private endpoints, virtual networks, disabling public access on Foundry, Search, SQL and Key Vault. Often the first enterprise requirement, and it changes how you deploy and debug."],
+  ["API Management as an AI gateway","One front door for model calls: token-per-minute limits per app, load balancing across deployments and regions, usage logging and chargeback."],
+  ["Document processing","Document Intelligence and Content Understanding to turn real PDFs and scans into fields and chunks. We started from pre-extracted text."],
+  ["Hosted agents and workflows","Agents whose code Foundry runs for you, and multi-agent workflows. Bid Desk is one prompt agent with tools in our container."],
+  ["Starting a project","Azure Developer CLI (azd) templates and the Azure AI reference architectures: how greenfield projects usually begin, with landing-zone policies already applied."],
+  ["Responsible AI process","Impact assessments, transparency notes, red-teaming, human oversight. Our approval step is one example of the oversight part."],
+  ["Production evaluation","Continuous evaluation on live traffic and alerting on quality, alongside the release gates we built."]];
+document.getElementById("gaps").innerHTML=gaps.map(([a,b])=>`<div class="panel"><h3>${a}</h3><p style="margin:0">${b}</p></div>`).join("");
+const bites=[
+  ["403 right after granting a role","Role assignments take minutes to propagate","Wait and retry; don't add more roles"],
+  ["401 on the custom evaluator","Right role, wrong scope (needed the account)","Check which API, then which scope it checks"],
+  ["Async SDK import error in production","aiohttp not installed; fakes in tests hid it","One real smoke call per integration"],
+  ["Login timeout on first query","Serverless SQL waking from auto-pause","Retry on connect with backoff"],
+  ["Evaluation scored 3 on everything","Groundedness needs plain text fields, not chat format","Read the evaluator's input schema"],
+  ["429s during an eval run","Judge shared the production deployment's TPM","Separate deployment for evaluations"],
+  ["Extra agent versions appearing","A cached tool schema the framework mutated changed the hash","Build schemas fresh; reuse versions by hash"],
+  ["Whole deploy failed on an untouched resource","ARM re-applies every resource in the template","Read deployment operations first"],
+  ["Script would have blanked a setting","An empty parameter overwrote a live value","Always run what-if and read it"],
+  ["Scheduled scale-down never ran","Trusted a cron nobody watched","Verify the end state, not the schedule"],
+  ["Model wrote tool names into JSON fields","Schema plus tools in one call unsupported by that model","Evaluate candidates on your own workload"],
+  ["Citation looked fine to the judge","Judge checks support, not provenance","Keep provenance checks in code"]];
+document.getElementById("bites").innerHTML=bites.map(r=>`<tr><td><b>${r[0]}</b></td><td>${r[1]}</td><td>${r[2]}</td></tr>`).join("");
+const fill=(id,xs)=>document.getElementById(id).innerHTML=xs.map(x=>`<li>${x}</li>`).join("");
+fill("ask",["Which subscriptions, landing zone and policies do we deploy into, and who grants roles?","Which Foundry: new or classic, and which regions?","What quota tier and which models are we approved to use?","Are networks private, and how do developers reach services?","How are prompts, agents and evaluations versioned and released?","What data may go to a model, and are traces allowed to hold content?"]);
+fill("setup",["Azure CLI with <code>az login</code>, Bicep, the Azure Developer CLI","Python with <code>azure-identity</code>, <code>azure-ai-projects</code>, <code>openai</code>","Access to the Foundry portal and the team's App Insights","The Microsoft Learn MCP server in your coding agent, for current docs"]);
+fill("habits",["Use managed identity and RBAC by default; treat a key as a defect","Put every claim the model makes through a check in code","Version agents and pin model versions; record them per run","Build a small golden set and a gate before the second feature","Trace end to end and know one KQL query by heart","State cost and quota impact before every change"]);
+if(!matchMedia("(prefers-reduced-motion: reduce)").matches){const t=document.getElementById("token");t.innerHTML='<animate attributeName="cx" values="70;1130" dur="9s" repeatCount="indefinite"/>'}
+document.getElementById("openAll").addEventListener("click",e=>{const ds=document.querySelectorAll("details");const open=[...ds].some(d=>!d.open);ds.forEach(d=>d.open=open);e.currentTarget.textContent=open?"Close all answers":"Open all answers"});
+}
+</script>
+</body>
+</html>
