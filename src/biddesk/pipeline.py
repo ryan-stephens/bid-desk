@@ -76,7 +76,7 @@ class Run:
         self.usage: dict = {}
         self.record: dict = {
             "run_id": self.id, "itb_id": itb_id, "prompt_version": PROMPT_VERSION, "model": settings.chat_model,
-            "temperature": settings.temperature, "agent_backend": self.backend,
+            "temperature": settings.temperature, "agent_backend": self.backend, "schema_after_tools": settings.schema_after_tools,
             "recorded_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "steps": [], "blocked_writes": [],
         }
         self.pending = []
@@ -90,8 +90,16 @@ class Run:
         self.session = self.agent.create_session()
 
     async def _research(self) -> Assessment:
-        result = await self._run_until_settled(f"Assess invitation {self.ctx.itb_id}.",
-                                               options={"response_format": Assessment})
+        if settings.schema_after_tools:  # two turns: gather with tools, then format with tools off
+            await self._run_until_settled(
+                f"Assess invitation {self.ctx.itb_id}. Call the tools you need first; "
+                "you will be asked for the structured assessment in the next message.")
+            result = await self._run_until_settled(
+                "Now give the assessment, using only what the tools returned.",
+                options={"response_format": Assessment, "tool_choice": "none"})
+        else:
+            result = await self._run_until_settled(f"Assess invitation {self.ctx.itb_id}.",
+                                                   options={"response_format": Assessment})
         return result.value if isinstance(result.value, Assessment) else Assessment.model_validate_json(result.text)
 
     async def _propose(self, prompt: str) -> dict:
