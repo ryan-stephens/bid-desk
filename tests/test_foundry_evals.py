@@ -50,3 +50,30 @@ def test_groundedness_context_holds_every_tool_result_and_the_answer_is_plain_te
     assert "[get_invitation(" in item["context"] and '"doc"' in item["context"]
     assert "add_to_bid_calendar" not in item["context"]
     assert json.loads(item["response_text"]) == RUN["assessment"]
+
+
+def test_citation_grader_matches_the_code_grounding_check_on_every_recorded_run():
+    """The function uploaded to Foundry must agree with grounding.check, run for run."""
+    from biddesk.citation_grader import grade
+    paths = sorted(Path("data/runs").glob("*.json")) + sorted(Path(".runs/compare").glob("*/*.json"))
+    for p in paths:
+        run = json.loads(p.read_text(encoding="utf-8"))
+        g = run.get("grounding")
+        if not g:
+            continue
+        expected = g["citations_valid"] / g["citations_total"] if g["citations_total"] else 1.0
+        assert grade({}, foundry_evals.build_item(run)) == expected, p
+
+
+def test_citation_grader_fails_a_citation_that_was_never_retrieved():
+    from biddesk.citation_grader import grade
+    run = dict(RUN, events=[
+        {"type": "tool", "name": "search_specs", "args": {}, "status": "ok", "result": [{"id": "a"}, {"id": "b"}]}],
+        assessment={"spec_findings": [{"chunk_id": "a"}, {"chunk_id": "zzz"}]})
+    assert grade({}, foundry_evals.build_item(run)) == 0.5
+
+
+def test_citation_grader_source_is_self_contained_for_the_sandbox():
+    src = Path("src/biddesk/citation_grader.py").read_text(encoding="utf-8")
+    imports = [line for line in src.splitlines() if line.startswith(("import ", "from "))]
+    assert imports == ["import json"]

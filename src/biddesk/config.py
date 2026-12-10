@@ -12,6 +12,8 @@ class Settings:
     mode: str = os.environ.get("BIDDESK_MODE", "replay")  # replay | live
     openai_endpoint: str = os.environ.get("AZURE_OPENAI_ENDPOINT", "")
     chat_model: str = os.environ.get("AZURE_OPENAI_CHAT_MODEL", "gpt-4.1-mini")
+    # Evaluation judge: its own deployment so evaluations can't use up production's TPM quota.
+    judge_model: str = os.environ.get("EVAL_JUDGE_MODEL", "gpt-4.1-mini-judge")
     embed_model: str = os.environ.get("AZURE_OPENAI_EMBED_MODEL", "text-embedding-3-small")
     search_endpoint: str = os.environ.get("SEARCH_ENDPOINT", "")
     search_index: str = os.environ.get("SEARCH_INDEX", "specs")
@@ -23,6 +25,9 @@ class Settings:
     key_vault_uri: str = os.environ.get("KEY_VAULT_URI", "")
     sql_server: str = os.environ.get("SQL_SERVER", "")
     sql_database: str = os.environ.get("SQL_DATABASE", "biddesk")
+    # Store proposals awaiting approval in SQL so they survive a restart (dbo.pending_approval). Off by
+    # default (tests, laptop scripts); the container app turns it on.
+    persist_approvals: bool = os.environ.get("BIDDESK_PERSIST_APPROVALS", "0") == "1"
     appinsights: str = os.environ.get("APPLICATIONINSIGHTS_CONNECTION_STRING", "")
     # Comma-separated sign-in names allowed to run live mode (Easy Auth principal name).
     live_users: tuple[str, ...] = tuple(u.strip().lower() for u in os.environ.get("LIVE_USERS", "").split(",") if u.strip())

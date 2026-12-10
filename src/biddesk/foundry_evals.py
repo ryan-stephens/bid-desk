@@ -104,3 +104,46 @@ def testing_criteria(judge_deployment: str, only: tuple[str, ...] = EVALUATORS) 
         }
         for name in only
     ]
+
+
+CITATION_EVALUATOR = "bid_desk_citation_provenance"
+
+
+def register_citation_evaluator(project) -> str:
+    """Upload citation_grader.py as a code-based evaluator (preview API; no LLM, no judge tokens)."""
+    from azure.ai.projects.models import EvaluatorCategory, EvaluatorDefinitionType
+
+    from . import citation_grader
+
+    code = Path(citation_grader.__file__).read_text(encoding="utf-8")
+    v = project.evaluators.create_version(
+        name=CITATION_EVALUATOR,
+        evaluator_version={
+            "name": CITATION_EVALUATOR,
+            "categories": [EvaluatorCategory.QUALITY],
+            "display_name": "Citation provenance (Bid Desk)",
+            "description": "Share of spec citations whose chunk_id search_specs actually returned in this run.",
+            "definition": {
+                "type": EvaluatorDefinitionType.CODE,
+                "code_text": code,
+                "init_parameters": {
+                    "type": "object",
+                    "properties": {"deployment_name": {"type": "string"}, "pass_threshold": {"type": "number"}},
+                    "required": ["deployment_name", "pass_threshold"],
+                },
+                "metrics": {"result": {"type": "continuous", "desirable_direction": "increase",
+                                       "min_value": 0.0, "max_value": 1.0}},
+                "data_schema": {"type": "object", "required": ["item"],
+                                "properties": {"item": {"type": "object",
+                                                        "properties": {"response": {"type": "array"}}}}},
+            },
+        },
+        headers={"Foundry-Features": "Evaluations=V1Preview"},  # custom evaluators are preview: opt-in header
+    )
+    return v.version
+
+
+def citation_criterion(judge_deployment: str) -> dict:
+    # deployment_name is required by the API schema for orchestration even though no model is called.
+    return {"type": "azure_ai_evaluator", "name": "citation_provenance", "evaluator_name": CITATION_EVALUATOR,
+            "initialization_parameters": {"deployment_name": judge_deployment, "pass_threshold": 1.0}}

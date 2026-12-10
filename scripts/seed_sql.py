@@ -16,6 +16,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from biddesk.db import connect  # noqa: E402
 
 APP_IDENTITY = os.environ.get("APP_IDENTITY_NAME", "id-biddesk-app")
+
+# Proposals awaiting human approval (biddesk.approvals). Shared with migrate_sql.py, which adds it to a
+# live database without the drop-and-recreate above.
+PENDING_APPROVAL_DDL = """CREATE TABLE dbo.pending_approval (
+  run_id VARCHAR(40) PRIMARY KEY, itb_id VARCHAR(20) NOT NULL, requested_by NVARCHAR(120) NOT NULL,
+  backend VARCHAR(20) NOT NULL, proposed_json NVARCHAR(MAX) NOT NULL, snapshot_json NVARCHAR(MAX) NOT NULL,
+  created_at DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
+  resolved_at DATETIME2 NULL, approved BIT NULL, resolved_by NVARCHAR(120) NULL, result_json NVARCHAR(MAX) NULL);
+"""
+# Insert the proposal, update it once when decided. Still no DELETE anywhere for the app.
+PENDING_APPROVAL_GRANTS = f"""GRANT INSERT, UPDATE ON dbo.pending_approval TO [{APP_IDENTITY}];
+"""
 rng = random.Random(7)
 
 OPCOS = [
@@ -81,6 +93,7 @@ PROFILE = {
 }
 
 SCHEMA = f"""
+IF OBJECT_ID('dbo.pending_approval') IS NOT NULL DROP TABLE dbo.pending_approval;
 IF OBJECT_ID('dbo.bid_calendar') IS NOT NULL DROP TABLE dbo.bid_calendar;
 IF OBJECT_ID('dbo.crew_booking') IS NOT NULL DROP TABLE dbo.crew_booking;
 IF OBJECT_ID('dbo.crew') IS NOT NULL DROP TABLE dbo.crew;
@@ -102,7 +115,7 @@ CREATE TABLE dbo.company_profile (id INT PRIMARY KEY, profile_json NVARCHAR(MAX)
 CREATE TABLE dbo.bid_calendar (id INT IDENTITY PRIMARY KEY, itb_id VARCHAR(20), due_date DATE, estimator NVARCHAR(60),
   markup_pct DECIMAL(5,2), notes NVARCHAR(400), approved_by NVARCHAR(120), run_id VARCHAR(40), created_at DATETIME2 DEFAULT SYSUTCDATETIME(),
   CONSTRAINT ck_markup CHECK (markup_pct BETWEEN 0 AND 40));
-"""
+""" + PENDING_APPROVAL_DDL
 
 # Least privilege inside the database: the app can read reference data and INSERT into the
 # bid calendar. It cannot update, delete, or touch anything else.
@@ -111,7 +124,7 @@ IF NOT EXISTS (SELECT 1 FROM sys.database_principals WHERE name = '{APP_IDENTITY
   CREATE USER [{APP_IDENTITY}] FROM EXTERNAL PROVIDER;
 GRANT SELECT ON SCHEMA::dbo TO [{APP_IDENTITY}];
 GRANT INSERT ON dbo.bid_calendar TO [{APP_IDENTITY}];
-"""
+""" + PENDING_APPROVAL_GRANTS
 
 
 def bid_history_rows():

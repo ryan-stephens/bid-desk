@@ -16,7 +16,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import invitations, telemetry
+from . import approvals, invitations, telemetry
 from .config import DATA, settings
 
 logging.basicConfig(level=logging.INFO)
@@ -116,10 +116,13 @@ async def start_live(itb_id: str, request: Request):
 
 @app.get("/api/live/runs/{run_id}")
 def live_status(run_id: str, request: Request):
-    _require_live(request)
+    user = _require_live(request)
     run = _runs.get(run_id)
     if not run:
-        raise HTTPException(404, "unknown run")
+        row = _stored(run_id)
+        if not row or row["requested_by"] != user:
+            raise HTTPException(404, "unknown run")
+        return approvals.snapshot(row)  # the app restarted since; the proposal was kept in SQL
     task = _tasks.get(run_id)
     return run.snapshot() | {"done": bool(task and task.done()), "error": _errors.get(run_id)}
 
@@ -132,11 +135,26 @@ class Approval(BaseModel):
 async def approve(run_id: str, body: Approval, request: Request):
     user = _require_live(request)
     run = _runs.get(run_id)
-    if not run:
-        raise HTTPException(404, "unknown run (the app may have restarted; start a new run)")
-    if run.ctx.user != user:
-        raise HTTPException(403, "only the user who started the run can approve it")
-    return await run.resolve(body.approve)
+    try:
+        if run:
+            if run.ctx.user != user:
+                raise HTTPException(403, "only the user who started the run can approve it")
+            return await run.resolve(body.approve)
+        row = _stored(run_id)
+        if not row:
+            raise HTTPException(404, "unknown run")
+        if row["requested_by"] != user:
+            raise HTTPException(403, "only the user who started the run can approve it")
+        # Run lost from memory (restart, new revision, scale to zero): code validates and writes.
+        return await asyncio.to_thread(approvals.resolve_restored, row, body.approve)
+    except approvals.AlreadyResolved:
+        raise HTTPException(409, "this run was already approved or rejected")
+
+
+def _stored(run_id: str) -> dict | None:
+    if not settings.persist_approvals:
+        return None
+    return approvals.load(run_id)
 
 
 @app.get("/api/calendar")
