@@ -311,7 +311,11 @@ Sources: function calling (10-minute expiry): https://learn.microsoft.com/azure/
   - It's a `grade(sample, item) -> 0..1` function that Foundry runs in a sandbox: no network, a short package list, no LLM, no judge tokens.
   - The same file runs in our tests, and it agrees with `grounding.check` on every recorded run. So the rule is defined once and can be reported in the portal.
   - Registering it uses a preview API and needs the opt-in header `Foundry-Features: Evaluations=V1Preview`.
-  - **Running it failed with 401:** it needs `Microsoft.CognitiveServices/accounts/OpenAI/evals/write` at **account** scope. Custom evaluators go through the Azure OpenAI evals API on the account, while the built-in judges didn't. Cognitive Services OpenAI User doesn't include that action; Foundry User at account scope does (as the docs say). Waiting on approval to add it.
+  - **Running it failed with 401:** it needs `Microsoft.CognitiveServices/accounts/OpenAI/evals/write` at **account** scope. Custom evaluators go through the Azure OpenAI evals API on the account, while the built-in judges didn't. Cognitive Services OpenAI User doesn't include that action; Foundry User at account scope does (as the docs say).
+  - **Fixed:** added Foundry User at account scope for the operator (`opFoundryUserAccount` in Bicep). It worked on the first try, with no propagation wait.
+  - **Result over the 10 recorded runs:** framework ITB-1003 = **0.5**, which matches the code check's 2 of 4. Every other run = 1.0. Judge usage was empty: zero tokens.
+  - The portal now shows citation provenance next to the built-in scores, so the "judge 5/5 vs code 0.5" contrast is visible in one place.
+  - Each `--citations` run registers a new evaluator version. Better: reuse the latest one when the code is unchanged, the same fix as the agent version hash.
 - **Separate judge deployment** `gpt-4.1-mini-judge` (100K TPM, pay per token, no standing cost). Evaluations can no longer use up production's 30K TPM.
   - GPT-5.6 (recommended for the composite evaluators) has **zero quota** on this subscription, so we'd need a quota request first.
   - `run_foundry_eval.py` uses `EVAL_JUDGE_MODEL`, which defaults to the judge deployment.

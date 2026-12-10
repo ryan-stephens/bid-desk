@@ -465,6 +465,14 @@ resource opFoundryUser 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
   properties: { principalId: operatorObjectId, principalType: 'User', roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.foundryUser) }
 }
 
+// Custom (code/prompt) evaluators run through the Azure OpenAI evals API on the *account*
+// (OpenAI/evals/write), which a project-scope assignment doesn't reach. Operator only; the app doesn't evaluate.
+resource opFoundryUserAccount 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(foundry.id, operatorObjectId, roles.foundryUser)
+  scope: foundry
+  properties: { principalId: operatorObjectId, principalType: 'User', roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.foundryUser) }
+}
+
 // Reading traces (portal Traces view, KQL) is a separate permission from writing them.
 resource opLogs 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
   name: guid(appi.id, operatorObjectId, roles.logAnalyticsReader)
