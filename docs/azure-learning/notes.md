@@ -66,3 +66,51 @@ Try it: `scripts/run_foundry_itb.py ITB-1001`.
 - `AIProjectInstrumentor().instrument(enable_content_recording=False)` emits GenAI spans for the project and Responses calls.
 - We add our own `invoke_agent` and `execute_tool` spans with `gen_ai.agent.name/version` and `gen_ai.tool.name` attributes.
 - Server-side prompt-agent traces appear in the Foundry portal only after App Insights is connected to the project (a later lesson).
+
+## Lesson 2, live: first run against Azure (2026-12-09)
+
+**Preview the deploy with `what-if` first.** `az deployment group what-if` is ARM's dry run: it lists every create, modify and delete, applies nothing, and is free.
+- Most "Modify" rows are noise: unresolved `reference()` expressions and read-only properties the server fills in (`currentCapacity`, `endpoints`, `runningStatus`).
+- Read it looking for **parameter defaults that overwrite live values**. Ours would have blanked `LIVE_USERS`, locking everyone out of live mode, and reset `minReplicas` to 0, because `deploy-app.sh` only passed them when they were set in the shell. Fixed: the script now carries the live values forward, the same way it already did for the image.
+- Incremental mode leaves alone anything not in the template. Easy Auth survived because its resource was simply absent from the deployment.
+
+**Container Apps revisions.**
+- A template change (env vars, image, scale) creates a new **revision**. Bicep without `revisionSuffix` names it `0000004`, while CI names it `g<sha>`. With `latestRevision: true`, traffic follows the new one.
+- An old revision with 0% traffic is still **running** if its `minReplicas` is 1. Scale-to-zero only happened once the superseded revision was deactivated.
+- GitHub scheduled workflows aren't guaranteed to run: the demo-scale revert set for Dec 9 12:00 UTC never ran. Check after any scheduled change to cost.
+
+**The async SDKs need `aiohttp`.** `azure.identity.aio` and `azure.ai.projects.aio` use azure-core's async transport, which imports `aiohttp` and doesn't install it. The unit tests injected fake clients, so only the first live run caught this. It's now a project dependency, so the container image needed the fix too.
+
+**RBAC worked first time, with no 403.** The Foundry User assignment created by the deploy reached the data plane before the first call.
+
+**First Foundry run (ITB-1001, $0.021, 15 tool calls)**
+- Agent `bid-desk-triage:1`; evidence 6/6, citations 4/4; the write was held, then rejected by the human.
+- **The decision differed: REVIEW, where the recorded framework run says BID.**
+  - The model left the "4" solid yellow line" pay item with `code: null`. The catalog code PM-101 is "4" solid line", with no colour. The golden label and the framework run both say PM-101.
+  - Code then correctly refused to price an uncoded item, `unpriced_items` fired, and the decision dropped to REVIEW.
+- **This is model variance, not the platform.** Same model, same instructions, same schema, one sample, and neither path sets `temperature`.
+- **It's also the design working.** An uncertain extraction degrades to REVIEW rather than a confident wrong BID.
+- In Foundry, `temperature` and `top_p` are part of the **agent version** (`PromptAgentDefinition`), so lowering them is a versioned change.
+
+### Phase 2 open questions, answered
+
+1. **Can one call override the agent's Assessment schema?**
+   - The docs don't say.
+   - Live behaviour confirms the version-level `text.format` applies to every final message. After the rejection, the follow-up reply was the whole Assessment JSON again.
+   - Whether a per-call `text` parameter overrides it is untested. It needs a tiny live call.
+2. **Function-call expiry.**
+   - Learn: "Runs expire 10 minutes after creation. Submit your tool outputs before they expire." The limit is total elapsed time, not per function.
+   - A human approval routinely takes longer. Our design already covers this: the write runs in our code first, and closing the loop with the agent is best effort and logged.
+   - Not yet seen live: the exact error the service returns after 10 minutes.
+3. **Conversation retention.**
+   - We use the basic setup: no capability host, so data sits in Microsoft-managed storage. Conversations, items and stored responses stay **60 days, then are deleted automatically** (expired IDs return 404). Deleted data can't be recovered.
+   - The standard setup puts them in your own Cosmos DB (container `run-state-v1`), where you control the TTL.
+   - Explicit delete: `conversations.delete(id)`.
+   - Our run record already keeps everything we need, so the conversation is only a debugging aid.
+4. **Does Foundry Agent Consumer cover our runtime?**
+   - **Not by itself.** Its only data action is `accounts/AIServices/endpoints/interact/action`, for Responses calls against an agent.
+   - `agents.get` needs `agents/read`, and `create_version` needs `agents/write` (Foundry User).
+   - The documented least-privilege pattern is Consumer plus a custom role with only `agents/read`, which also allows reading conversations. Alternatively, a deploy step resolves or creates the version and hands the runtime a pinned version number.
+   - Still unverified: whether `conversations.create` works under Consumer alone.
+
+Sources: function calling (10-minute expiry): https://learn.microsoft.com/azure/foundry/agents/how-to/tools/function-calling · retention: https://learn.microsoft.com/azure/foundry/agents/concepts/runtime-components · RBAC: https://learn.microsoft.com/azure/foundry/concepts/rbac-foundry · Consumer data actions: https://learn.microsoft.com/azure/role-based-access-control/built-in-roles/ai-machine-learning

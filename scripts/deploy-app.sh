@@ -25,8 +25,15 @@ PARAMS=(operatorObjectId="$OP_ID" operatorIp="$OP_IP")
 # Keep whatever image CI last deployed, so an infra redeploy never reverts the app to the placeholder.
 [ -z "$IMAGE" ] && IMAGE=$("$AZ" containerapp show -n ca-biddesk -g "$RG" --query "properties.template.containers[0].image" -o tsv 2>/dev/null || true)
 [ -n "$IMAGE" ] && PARAMS+=(image="$IMAGE")
+# Same for the live allow-list, Easy Auth and the replica floor: Bicep defaults ('' and 0) would
+# otherwise blank LIVE_USERS (locking everyone out of live mode) and end a demo warm window early.
+# Set the variable in the shell to change a value on purpose.
+[ -z "${LIVE_USERS:-}" ] && LIVE_USERS=$("$AZ" containerapp show -n ca-biddesk -g "$RG" --query "properties.template.containers[0].env[?name=='LIVE_USERS'].value | [0]" -o tsv 2>/dev/null || true)
+[ -z "${AUTH_CLIENT_ID:-}" ] && AUTH_CLIENT_ID=$("$AZ" containerapp auth show -n ca-biddesk -g "$RG" --query "identityProviders.azureActiveDirectory.registration.clientId" -o tsv 2>/dev/null || true)
+[ -z "${MIN_REPLICAS:-}" ] && MIN_REPLICAS=$("$AZ" containerapp show -n ca-biddesk -g "$RG" --query "properties.template.scale.minReplicas" -o tsv 2>/dev/null || true)
 [ -n "${LIVE_USERS:-}" ] && PARAMS+=(liveUsers="$LIVE_USERS")
 [ -n "${AUTH_CLIENT_ID:-}" ] && PARAMS+=(authClientId="$AUTH_CLIENT_ID")
+[ -n "${MIN_REPLICAS:-}" ] && PARAMS+=(minReplicas="$MIN_REPLICAS")
 [ -n "${AGENT_BACKEND:-}" ] && PARAMS+=(agentBackend="$AGENT_BACKEND")  # framework (default) | foundry
 
 "$AZ" deployment group create -g "$RG" -n biddesk-app -f infra/main.bicep -p "${PARAMS[@]}" \
