@@ -16,7 +16,7 @@ from agent_framework import Agent, Message
 from agent_framework.openai import OpenAIChatClient
 from opentelemetry import trace
 
-from . import grounding, invitations, rules, tools
+from . import approvals, grounding, invitations, rules, tools
 from .config import credential, settings
 from .prompts import PROMPT_VERSION, PROPOSE, RESEARCH
 from .schema import Assessment
@@ -75,6 +75,7 @@ class Run:
             "recorded_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "steps": [], "blocked_writes": [],
         }
         self.pending = []
+        self._persisted = False  # True once the proposal is stored in dbo.pending_approval
         self._init_agent()
 
     # ---- the three model-facing steps; FoundryRun (foundry_agent.py) overrides these ----
@@ -160,6 +161,8 @@ class Run:
                                                 itb_id=self.ctx.itb_id)
                         self.record["proposal"] = await self._propose(prompt)
                     self._step("propose", t0)
+                    if self.pending and settings.persist_approvals:
+                        self._persisted = approvals.save(self.snapshot(), self.ctx.user, self.backend)
                 span.set_attribute("biddesk.awaiting_approval", bool(self.pending))
         finally:
             tools.current.reset(token)
@@ -168,6 +171,8 @@ class Run:
     async def resolve(self, approve: bool) -> dict:
         if not self.pending:
             raise ValueError("nothing awaiting approval")
+        if self._persisted:
+            approvals.claim(self.id, self.ctx.user, approve)  # one winner across replicas and retries
         token = tools.current.set(self.ctx)
         try:
             with tracer.start_as_current_span("biddesk.approval") as span:
@@ -180,12 +185,18 @@ class Run:
                 self._step("approval", t0)
         finally:
             tools.current.reset(token)
+        if self._persisted:
+            approvals.record_result(self.id, {"writes": self.ctx.writes, "final_text": final_text,
+                                              "events": [e for e in self.ctx.events if e.get("name") in WRITE_NAMES]})
         return self.snapshot()
 
     def snapshot(self) -> dict:
         cost = estimate_cost(self.usage)
         return self.record | {"events": self.ctx.events, "retrieved_chunks": self.ctx.retrieved_chunks,
                               "awaiting_approval": bool(self.pending), "usage": self.usage | {"est_cost_usd": round(cost, 5)}}
+
+
+WRITE_NAMES = {t.name for t in tools.WRITE_TOOLS}
 
 
 def new_run(itb_id: str, user: str = "anonymous") -> Run:

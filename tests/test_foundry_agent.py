@@ -204,3 +204,24 @@ def test_definition_hash_ignores_in_place_changes_to_shared_tool_schemas():
         assert all(t["parameters"]["additionalProperties"] is False for t in foundry_agent.tool_schemas())
     finally:
         cached.clear(); cached.update(saved)
+
+
+async def test_persisted_run_saves_its_proposal_and_claims_the_decision(isolate, monkeypatch):
+    """With BIDDESK_PERSIST_APPROVALS on, the proposal is stored when made and the approval is claimed
+    in SQL before the write, so a second decision (another replica, a retry) can't write again."""
+    import dataclasses
+
+    from biddesk import approvals
+    calls = []
+    monkeypatch.setattr(pipeline, "settings", dataclasses.replace(pipeline.settings, persist_approvals=True))
+    monkeypatch.setattr(approvals, "save", lambda rec, user, backend: calls.append(("save", rec["run_id"], user, backend)) or True)
+    monkeypatch.setattr(approvals, "claim", lambda run_id, user, ok: calls.append(("claim", run_id, user, ok)))
+    monkeypatch.setattr(approvals, "record_result", lambda run_id, result: calls.append(("result", result["writes"])))
+
+    run = run_with(script_for_bid(GOOD))
+    await run.start()
+    assert calls == [("save", run.id, "tester", "foundry")]
+    await run.resolve(approve=True)
+    assert calls[1] == ("claim", run.id, "tester", True)
+    assert calls[2][0] == "result" and calls[2][1][0]["approved_by"] == "tester"
+    assert len(isolate) == 1  # the write happened once, after the claim
