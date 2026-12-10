@@ -34,7 +34,7 @@ PARAMS=(operatorObjectId="$OP_ID" operatorIp="$OP_IP")
 [ -n "${LIVE_USERS:-}" ] && PARAMS+=(liveUsers="$LIVE_USERS")
 [ -n "${AUTH_CLIENT_ID:-}" ] && PARAMS+=(authClientId="$AUTH_CLIENT_ID")
 [ -n "${MIN_REPLICAS:-}" ] && PARAMS+=(minReplicas="$MIN_REPLICAS")
-[ -n "${AGENT_BACKEND:-}" ] && PARAMS+=(agentBackend="$AGENT_BACKEND")  # framework (default) | foundry
+[ -n "${AGENT_BACKEND:-}" ] && PARAMS+=(agentBackend="$AGENT_BACKEND")  # foundry (default since 2026-12-10) | framework
 
 "$AZ" deployment group create -g "$RG" -n biddesk-app -f infra/main.bicep -p "${PARAMS[@]}" \
   --query properties.outputs -o json > .deploy-outputs.json

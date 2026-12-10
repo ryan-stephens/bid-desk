@@ -28,7 +28,7 @@ param liveUsers string = ''
 param authClientId string = ''
 @description('Agent runtime for live runs: framework (in-process Agent Framework) or foundry (Foundry Agent Service prompt agent).')
 @allowed([ 'framework', 'foundry' ])
-param agentBackend string = 'framework'
+param agentBackend string = 'foundry'
 
 var suffix = uniqueString(resourceGroup().id)
 var tags = { project: 'bid-desk', purpose: 'interview-demo' }
