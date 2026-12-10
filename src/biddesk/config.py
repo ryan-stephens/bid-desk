@@ -15,6 +15,11 @@ class Settings:
     embed_model: str = os.environ.get("AZURE_OPENAI_EMBED_MODEL", "text-embedding-3-small")
     search_endpoint: str = os.environ.get("SEARCH_ENDPOINT", "")
     search_index: str = os.environ.get("SEARCH_INDEX", "specs")
+    # How search_specs retrieves: "index" (direct hybrid keyword + vector query) or "knowledge_base"
+    # (Foundry IQ knowledge base: keyword + semantic rerank at minimal effort, no LLM planning).
+    search_retrieval: str = os.environ.get("SEARCH_RETRIEVAL", "index")
+    search_knowledge_base: str = os.environ.get("SEARCH_KNOWLEDGE_BASE", "specs-kb")
+    search_knowledge_source: str = os.environ.get("SEARCH_KNOWLEDGE_SOURCE", "specs-ks")
     key_vault_uri: str = os.environ.get("KEY_VAULT_URI", "")
     sql_server: str = os.environ.get("SQL_SERVER", "")
     sql_database: str = os.environ.get("SQL_DATABASE", "biddesk")

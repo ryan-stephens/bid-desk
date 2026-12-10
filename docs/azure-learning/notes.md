@@ -197,3 +197,38 @@ Sources: function calling (10-minute expiry): https://learn.microsoft.com/azure/
 - The first three `invoke_agent` spans had `execute_tool` children but no `chat` span. Is that sampling, or how the service models tool-only turns?
 - Correlation: in the container, does `AIProjectInstrumentor` propagate W3C `traceparent` so the app's `biddesk.run` trace links to the service's spans? Locally there was nothing to link, because the laptop doesn't export telemetry.
 - Make `est_cost_usd` use the reported cached-token counts.
+
+## Lesson 4: Foundry IQ (knowledge bases) for spec search (2026-12-10)
+
+**What Foundry IQ is.** It's Azure AI Search's newer, higher-level API.
+- A **knowledge source** wraps content: here, our `specs` index. A **knowledge base** retrieves across one or more knowledge sources, with an optional LLM for query planning and answer synthesis.
+- An agent can call a knowledge base as an **MCP tool**, or an app can call `retrieve` directly. Search was renamed "Foundry IQ (Azure AI Search)" in the docs.
+
+**Integration choice: our tool calls the knowledge base, not the model.**
+- `search_specs` stays a function tool that our code executes. Inside, it calls `KnowledgeBaseRetrievalClient.retrieve`.
+- Our code still sees every returned chunk, so the **citation check is unchanged**. Our code still builds the **state filter**, sent per request as `filterAddOn`. Both backends get it.
+- The Foundry-native alternative, an agent MCP tool (`knowledge_base_retrieve` over a `RemoteTool` project connection), runs server-side. We would then have to rebuild "what was retrieved" from `mcp_call` items, the model would control the query, and the framework backend wouldn't have it.
+
+**Free tier facts, checked against the docs (Lesson 1 had one wrong):**
+- **Search RBAC (Entra) works on every tier, including Free.** The Lesson 1 audit repeated the repo's claim that it doesn't. Free lacks only *outbound* managed identity, meaning Search calling other services.
+  - Done: `authOptions: aadOrApiKey`, with keys still on for the old image. The app gets **Search Index Data Reader**; the operator gets **Search Service Contributor** (objects) and **Search Index Data Contributor** (documents).
+  - Owner and Contributor are control-plane only: they can't query or create search objects.
+- Knowledge bases run on Free: up to 3, with a free monthly retrieval-token allowance. `centralus` supports agentic retrieval and the semantic ranker.
+- At **`minimal` reasoning effort with `extractiveData` output, no LLM is involved.** That means no model cost, and no need for the outbound identity that Free lacks.
+- A knowledge source needs a **semantic configuration** on the index (the ranker reranks with it). Adding one is an in-place index update.
+- `semanticSearch: 'free'` is now pinned in Bicep: what-if showed a redeploy would otherwise drop it.
+- API constraints we hit:
+  - `max_output_documents` must be **50–200**, so the top-4 cut is ours, by `reranker_score`.
+  - The retrieval client takes `knowledge_base_name=` as a keyword argument.
+
+**Result: on Free, the knowledge base retrieves worse than our hybrid query.**
+- Over 28 real queries from the comparison runs: mean overlap 0.42, the same top-1 on 11/28, **empty results for 2 Nebraska queries**. Nebraska is federal-only, and those queries had no keyword match in MUTCD.
+- Spot checks favoured the index path. "Thermoplastic crosswalk" returned *Design of Crosswalk Markings* from the index, against *Materials* from the knowledge base.
+- Cause: our index has **no vectorizer**, so knowledge-base retrieval is keyword plus semantic rerank with no vector leg. Our hybrid query embeds the query in code. A vectorizer would need Search to call the embedding model with its own managed identity, which means the Basic tier (a monthly cost), because our Foundry account rejects keys.
+- **Decision: `SEARCH_RETRIEVAL=index` stays the default.** The knowledge-base path is available and tested: one live ITB-1003 run gave REVIEW (correct), 4/4 citations valid, $0.0103.
+- The lesson: "use the platform's retrieval" isn't automatically an upgrade. Measure retrieval on your own queries before switching. The platform version can lose a capability your hand-built path had.
+
+### Open questions
+- Is a Basic tier with a vectorizer (hybrid plus semantic rerank in the knowledge base) worth the monthly cost? It needs a measured retrieval comparison first, ideally with labelled relevant chunks per query, since we have none yet.
+- Remove the `search-admin-key` Key Vault secret and set `disableLocalAuth: true` once this branch's image is deployed (the new code reads no key).
+- Should an empty retrieval tell the model something explicit ("no matching spec text for this state")? That would discourage inventing citations.

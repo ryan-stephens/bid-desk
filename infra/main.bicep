@@ -171,6 +171,13 @@ resource search 'Microsoft.Search/searchServices@2023-11-01' = {
     replicaCount: 1
     partitionCount: 1
     hostingMode: 'default'
+    // Entra (RBAC) data-plane auth works on every tier, Free included. Keys stay enabled while the
+    // running image still uses the admin key; switch to disableLocalAuth: true once it's retired.
+    disableLocalAuth: false
+    authOptions: { aadOrApiKey: { aadAuthFailureMode: 'http401WithBearerChallenge' } }
+    // Semantic ranker on the free plan (monthly allowance, no charge); Foundry IQ knowledge bases rerank with it.
+    // Stated explicitly: an omitted value would let a redeploy switch it off.
+    semanticSearch: 'free'
   }
 }
 
@@ -343,6 +350,9 @@ var roles = {
   acrPush: '8311e382-0749-4cb8-b61a-304f252e45ec'
   metricsPublisher: '3913510d-42f4-4e42-8a64-420c390055eb'
   logAnalyticsReader: '73c42c96-874c-492b-b04d-ab87d138a893'
+  searchIndexReader: '1407120a-92aa-4202-b7e9-c0e197c71c8f' // query indexes and retrieve from knowledge bases
+  searchIndexContributor: '8ebe5a00-799e-43f5-93ac-243d3dce84a7' // load documents
+  searchServiceContributor: '7ca78c08-252a-4471-8644-bb5ff32d4ba0' // manage indexes, knowledge sources, knowledge bases
   contributor: 'b24988ac-6180-42a0-ab88-20f7382dd24c'
 }
 
@@ -368,6 +378,27 @@ resource appMetrics 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
   name: guid(appi.id, appId.id, roles.metricsPublisher)
   scope: appi
   properties: { principalId: appId.properties.principalId, principalType: 'ServicePrincipal', roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.metricsPublisher) }
+}
+
+// Search by Entra token instead of the admin key. The app only reads (queries, knowledge base retrieval).
+resource appSearch 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(search.id, appId.id, roles.searchIndexReader)
+  scope: search
+  properties: { principalId: appId.properties.principalId, principalType: 'ServicePrincipal', roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.searchIndexReader) }
+}
+
+// The operator builds the index, knowledge source and knowledge base (scripts/build_index.py).
+// Owner/Contributor are control-plane only: they can't create search objects or query without these.
+resource opSearchService 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(search.id, operatorObjectId, roles.searchServiceContributor)
+  scope: search
+  properties: { principalId: operatorObjectId, principalType: 'User', roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.searchServiceContributor) }
+}
+
+resource opSearchData 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(search.id, operatorObjectId, roles.searchIndexContributor)
+  scope: search
+  properties: { principalId: operatorObjectId, principalType: 'User', roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.searchIndexContributor) }
 }
 
 // The project's identity writes the server-side traces (ingestion is Entra-only).
