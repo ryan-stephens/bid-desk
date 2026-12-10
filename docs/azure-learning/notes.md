@@ -457,3 +457,16 @@ automatically with usage and payment history, so GPT-5 quota wasn't reachable by
 schemas, output schema) and its conversation now live in Foundry as a versioned prompt agent. Our
 code still runs every tool, verifies every quote and citation, decides BID / REVIEW / NO-BID, and
 holds the calendar write for a human. All four design rules are unchanged.
+
+**Verified in production, same day (Live ITB-1001, run-8fa6c6af72b9, write rejected, $0.009):**
+- **The app called the Foundry agent with its own managed identity** (`id-biddesk-app`, Foundry User role at project scope). The
+  container fetched a token from its identity endpoint (`GET /msi/token`), read `bid-desk-triage:2` and
+  ran it. No user credentials or keys were involved.
+- **Results:** BID, evidence 6/6, citations 4/4, 14 tool calls. The calendar write was rejected and nothing was written.
+- **The traces join up (answers a Lesson 3 open question).** All 74 spans share one `operation_Id`:
+  - 62 from our app (`cloud_RoleName = agent_framework`): the request, the token, the agent lookup, our tool executions.
+  - 12 from Foundry's side (`responsesapi`): `invoke_agent bid-desk-triage:2` and the `chat gpt-4.1-mini` calls.
+  - Our client passes the W3C trace context on its calls, so App Insights shows one end-to-end trace.
+  - Query: `union dependencies, requests | where operation_Id == <op> | summarize count() by cloud_RoleName`.
+- **New detail in the trace:** Foundry's spans show `execute_tool multi_tool_use.parallel`. The model
+  asked for several tools in one turn, the batching `gpt-oss-120b` didn't do.
