@@ -34,9 +34,20 @@ RUN_TIMEOUT_S = 120.0  # same ceiling as the framework path's max_duration_secon
 # ---------- the agent definition (versioned in Foundry) ----------
 
 def tool_schemas() -> list[dict]:
-    """Function tool schemas, derived from the same @tool definitions the framework path uses."""
-    return [{"name": t.name, "description": t.description, "parameters": t.parameters()}
-            for t in tools.READ_TOOLS + tools.WRITE_TOOLS]
+    """Function tool schemas, derived from the same @tool definitions the framework path uses.
+
+    Built fresh from each tool's Pydantic input model, not from FunctionTool.parameters(): that returns
+    one cached dict per tool, and the framework path's request code makes it strict *in place* (adds
+    additionalProperties: false). Reading the shared dict made the definition hash depend on whether a
+    framework run had happened earlier in the process, which created a spurious agent version (v3).
+    additionalProperties is set explicitly so both backends send the same strict shape.
+    """
+    out = []
+    for t in tools.READ_TOOLS + tools.WRITE_TOOLS:
+        params = t.input_model.model_json_schema()  # a new dict on every call
+        params["additionalProperties"] = False
+        out.append({"name": t.name, "description": t.description, "parameters": params})
+    return out
 
 
 def assessment_schema() -> dict:
@@ -96,8 +107,16 @@ async def ensure_agent_version(project) -> dict:
             latest = (await project.agents.get(agent_name=name)).versions.latest
         except ResourceNotFoundError:
             pass
-        if latest is not None and (latest.metadata or {}).get("definition_sha") == h:
-            ref = {"name": latest.name, "version": latest.version}
+        match = latest if latest is not None and (latest.metadata or {}).get("definition_sha") == h else None
+        if match is None and latest is not None:
+            # Not the latest, but maybe an earlier version (a rollback to a previous definition):
+            # re-pin it instead of minting a duplicate.
+            async for v in project.agents.list_versions(agent_name=name):
+                if (v.metadata or {}).get("definition_sha") == h:
+                    match = v
+                    break
+        if match is not None:
+            ref = {"name": match.name, "version": match.version}
         else:
             created = await project.agents.create_version(
                 agent_name=name, definition=agent_definition(),

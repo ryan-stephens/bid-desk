@@ -148,3 +148,52 @@ Sources: function calling (10-minute expiry): https://learn.microsoft.com/azure/
 - Foundry cost about 17% more per run ($0.0181 vs $0.0154 mean) and took longer (44.7 s vs 36.2 s). Plausible causes: the version's JSON schema and tool definitions on every turn, and conversation history replayed as input. Worth checking token counts in traces (Lesson 3).
 
 **Surprise: serverless SQL auto-pause.** The free-offer database pauses after 60 idle minutes (`autoPauseDelay: 60`). The first run of the batch hit a cold database and timed out at login (`TCP Provider: Timeout error [258]`). A real app needs a connect retry with backoff on the first query, or a warm-up ping. Our live demo has the same exposure.
+
+## Lesson 3: Foundry server-side traces in App Insights (2026-12-10)
+
+**What a project connection is.** A connection (`accounts/projects/connections`) is a child resource of the project that records *where* an external resource is and *how* to authenticate to it.
+- For tracing it's category `AppInsights`, pointing at our existing `appi-biddesk-*`.
+- Our App Insights has local auth disabled, so the connection uses **`authType: ProjectManagedIdentity`**: the project's own system-assigned identity ingests. That's the only Entra option an AppInsights connection accepts; plain `ManagedIdentity` is rejected. One AppInsights connection per project.
+- In Bicep the enum is newer than the 2025-06-01 type definitions, so it's `any('ProjectManagedIdentity')`.
+
+**Writing and reading are different roles.**
+- **Monitoring Metrics Publisher** for the project's identity on App Insights lets it write traces.
+- **Log Analytics Reader** on App Insights lets you query them and use the portal's Traces view.
+- If the tables are protected, reading content also needs Privileged Monitoring Data Reader.
+
+**No app change, no new revision.** The deploy only added the connection and two role assignments. Server-side traces need no code.
+
+**Querying through the App Insights resource uses the classic table names.**
+- The resource-context API is `api.loganalytics.io/v1/<appi resource id>/query`.
+- It uses `requests`, `dependencies`, `traces` with `timestamp` and `cloud_RoleName`. The workspace names (`AppRequests`, `TimeGenerated`) fail there.
+- `first` is a reserved word in KQL.
+
+**What the server-side trace of one run contained** (ITB-1003, `cloud_RoleName == "responsesapi"`):
+- One `invoke_agent bid-desk-triage:<v>` span per `responses.create`; 6 calls produced 6 separate traces.
+- Inside them, `chat gpt-4.1-mini-2025-04-14` spans with token usage, and `execute_tool multi_tool_use.parallel` when the model batches several function calls in one turn.
+- **Full content is recorded server-side:**
+  - `gen_ai.input.messages` (up to 41 KB per span: the whole ITB, tool outputs and instructions)
+  - `gen_ai.output.messages`, `gen_ai.tool.call.arguments`, `gen_ai.tool.definitions`
+  - `user.id` (the caller's object id) and content-filter results
+- Our client-side `enable_sensitive_data=False` doesn't govern the service's own spans. The documented mitigation (preview) is to route sensitive attributes to the protected `AppGenAIContent` table, using the subscription-level feature `protectGenAISensitiveData`.
+- **Token usage explains the cost gap:**
+  - Each turn re-sends the whole conversation, about 10–11k input tokens growing per turn.
+  - Most of it is a **prompt-cache hit** (4,264, then 10,024, then 10,920 cached), billed at a discount.
+  - Our `est_cost_usd` uses list prices with no cache discount, so it overstates both backends.
+- The traces count against the 0.2 GB/day Log Analytics cap. Hitting the cap also stops the app's own telemetry for the day.
+
+**Bug found: a spurious agent version 3.**
+- The comparison created v2 with `additionalProperties: false` in every tool schema; the next standalone run created v3 without it.
+- Cause: `FunctionTool.parameters()` returns **one cached dict per tool**, and the framework path's request code makes it strict *in place*. Our Foundry definition was derived from that shared dict, so its hash depended on whether a framework run had happened earlier in the process.
+- Fix:
+  - Build schemas fresh from each tool's Pydantic `input_model` (identical output, a new dict per call) and set `additionalProperties: false` explicitly.
+  - Resolve versions by searching **all** versions for the hash, not just the latest. Returning to an earlier definition re-pins its version, which is a rollback, instead of minting a duplicate.
+  - Verified live: the current code resolves to **v2**, and v3 is an unused orphan.
+- The lesson: a content hash is only as stable as the value it hashes. Never hash a shared mutable object.
+
+### Open questions
+- Delete orphan version `bid-desk-triage:3`? (`agents.delete_version`; harmless to keep.)
+- Turn on the protected `AppGenAIContent` table (preview; subscription feature registration and a new role), or accept content in traces because the data is synthetic?
+- The first three `invoke_agent` spans had `execute_tool` children but no `chat` span. Is that sampling, or how the service models tool-only turns?
+- Correlation: in the container, does `AIProjectInstrumentor` propagate W3C `traceparent` so the app's `biddesk.run` trace links to the service's spans? Locally there was nothing to link, because the laptop doesn't export telemetry.
+- Make `est_cost_usd` use the reported cached-token counts.

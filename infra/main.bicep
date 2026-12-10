@@ -121,6 +121,22 @@ resource project 'Microsoft.CognitiveServices/accounts/projects@2025-06-01' = {
   }
 }
 
+// Server-side agent traces: Foundry Agent Service writes a trace of every prompt-agent response into
+// this App Insights, read back by the portal's Traces view. App Insights has local auth disabled, so the
+// connection authenticates with the project's own managed identity (the only Entra option an AppInsights
+// connection accepts). One AppInsights connection per project.
+resource projectTraces 'Microsoft.CognitiveServices/accounts/projects/connections@2025-06-01' = {
+  parent: project
+  name: 'appinsights-traces'
+  properties: {
+    category: 'AppInsights'
+    authType: any('ProjectManagedIdentity') // newer than this API version's enum; the service accepts it
+    target: appi.id
+    isSharedToAll: false
+    metadata: { ApplicationInsightsConnectionString: appi.properties.ConnectionString, ResourceId: appi.id }
+  }
+}
+
 // Project endpoint: one URL for agents, conversations and the project's OpenAI-compatible /openai/v1 route.
 var projectEndpoint = 'https://${foundry.properties.customSubDomainName}.services.ai.azure.com/api/projects/${project.name}'
 
@@ -326,6 +342,7 @@ var roles = {
   acrPull: '7f951dda-4ed3-4680-a7ca-43fe172d538d'
   acrPush: '8311e382-0749-4cb8-b61a-304f252e45ec'
   metricsPublisher: '3913510d-42f4-4e42-8a64-420c390055eb'
+  logAnalyticsReader: '73c42c96-874c-492b-b04d-ab87d138a893'
   contributor: 'b24988ac-6180-42a0-ab88-20f7382dd24c'
 }
 
@@ -351,6 +368,13 @@ resource appMetrics 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
   name: guid(appi.id, appId.id, roles.metricsPublisher)
   scope: appi
   properties: { principalId: appId.properties.principalId, principalType: 'ServicePrincipal', roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.metricsPublisher) }
+}
+
+// The project's identity writes the server-side traces (ingestion is Entra-only).
+resource projectMetrics 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(appi.id, project.id, roles.metricsPublisher)
+  scope: appi
+  properties: { principalId: project.identity.principalId, principalType: 'ServicePrincipal', roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.metricsPublisher) }
 }
 
 resource deployPush 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
@@ -398,6 +422,13 @@ resource opFoundryUser 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
   name: guid(project.id, operatorObjectId, roles.foundryUser)
   scope: project
   properties: { principalId: operatorObjectId, principalType: 'User', roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.foundryUser) }
+}
+
+// Reading traces (portal Traces view, KQL) is a separate permission from writing them.
+resource opLogs 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(appi.id, operatorObjectId, roles.logAnalyticsReader)
+  scope: appi
+  properties: { principalId: operatorObjectId, principalType: 'User', roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.logAnalyticsReader) }
 }
 
 resource opKv 'Microsoft.Authorization/roleAssignments@2022-04-01' = {

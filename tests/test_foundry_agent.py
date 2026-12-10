@@ -4,6 +4,7 @@ Nothing here calls Azure. It proves that with Foundry Agent Service driving the 
 code still decides which function calls run, blocks the write during research, holds it for a
 human, and validates it after approval.
 """
+import copy
 import json
 from datetime import date, timedelta
 from types import SimpleNamespace as NS
@@ -49,14 +50,19 @@ class FakeOpenAI:
 
 
 class FakeAgents:
-    def __init__(self, latest_sha=None):
-        self.latest_sha, self.created = latest_sha, []
+    def __init__(self, latest_sha=None, older=()):
+        self.latest_sha, self.created, self.older = latest_sha, [], dict(older)  # older: {version: sha}
 
     async def get(self, agent_name):
         if self.latest_sha is None:
             from azure.core.exceptions import ResourceNotFoundError
             raise ResourceNotFoundError("no agent")
         return NS(versions=NS(latest=NS(name=agent_name, version="3", metadata={"definition_sha": self.latest_sha})))
+
+    async def list_versions(self, agent_name):
+        yield NS(name=agent_name, version="3", metadata={"definition_sha": self.latest_sha})
+        for version, sha in self.older.items():
+            yield NS(name=agent_name, version=version, metadata={"definition_sha": sha})
 
     async def create_version(self, agent_name, definition, description, metadata):
         self.created.append(metadata)
@@ -176,3 +182,25 @@ async def test_write_is_recorded_even_if_the_agent_follow_up_fails(isolate):
     snap = await run.resolve(approve=True)
     assert len(isolate) == 1 and len(snap["proposal"]["writes"]) == 1
     assert "follow-up failed" in snap["proposal"]["final_text"]
+
+
+async def test_reuses_an_earlier_version_with_the_same_definition():
+    """Rolling back to a previous definition re-pins its version instead of creating a duplicate."""
+    agents = FakeAgents(latest_sha="newer-definition", older={"2": foundry_agent.definition_hash()})
+    assert await foundry_agent.ensure_agent_version(NS(agents=agents)) == {"name": "bid-desk-triage", "version": "2"}
+    assert agents.created == []
+
+
+def test_definition_hash_ignores_in_place_changes_to_shared_tool_schemas():
+    """Regression: the framework path mutated the cached FunctionTool.parameters() dict, changing the hash."""
+    from biddesk import tools
+    h = foundry_agent.definition_hash()
+    cached = tools.READ_TOOLS[0].parameters()
+    saved = copy.deepcopy(cached)
+    try:
+        cached["additionalProperties"] = False  # what the framework's strict-schema code does
+        cached["x-mutated"] = True
+        assert foundry_agent.definition_hash() == h
+        assert all(t["parameters"]["additionalProperties"] is False for t in foundry_agent.tool_schemas())
+    finally:
+        cached.clear(); cached.update(saved)
