@@ -354,3 +354,43 @@ At no point does the app expect a table that isn't there.
 ### Open questions
 - Expire stale proposals? A pending row older than N days could be marked expired. Nothing does that today.
 - For the Foundry backend, the stored conversation id plus call id could let a restored approval still send the result back to the agent. We saw no 10-minute expiry earlier, so it might work.
+
+## Lesson 7: model lifecycle (gpt-4.1-mini retires 2027-04-14)
+
+**Concept.** Every Azure OpenAI model *version* has a lifecycle (GA → Legacy → Deprecated → Retired).
+After retirement the deployment stops answering. Source of truth: Microsoft Learn's *Model retirement
+schedule* page. Our model shows `lifecycleStatus: Legacy` with a retirement date of 2027-04-14 from
+`az cognitiveservices account list-models`, and the schedule lists **no official replacement** for it.
+So choosing one is our job: evaluate candidates on our own data (quality, latency, cost) and switch
+before the date.
+
+**What "can I use model X" means on Azure: three separate checks**
+1. *Offered in the account's region and SKU*: `az cognitiveservices account list-models` (it lists
+   gpt-5 through gpt-5.6-* in Global Standard here).
+2. *Quota for the subscription*: `az cognitiveservices usage list -l centralus`. Here every GPT-5
+   family model is **0 TPM**. Quota is per subscription, region, SKU and model, and a new or
+   pay-as-you-go subscription often starts at 0 for newer models. Raising it is a quota request in
+   the Foundry portal (Quota page), not something Bicep can do.
+3. *Supports our features*: the Responses API, function tools and structured outputs. The Agent
+   Service lists tool support per model; for example `gpt-oss-120b` lists Functions.
+
+**What has quota right now**
+- `gpt-4.1-mini`: 130K of 200K TPM used, across the app and judge deployments.
+- Azure-sold models such as `gpt-oss-120b`: 5M TPM, an open-weight reasoning model with function calling and structured outputs.
+- Other partner models such as Llama, Phi and Mistral: about 20K TPM each.
+
+**Prep done in code (no Azure changes)**
+- Cost estimates are priced per model (`pipeline.PRICES_PER_M`). An unpriced candidate gets
+  `est_cost_usd: null` instead of being silently priced as gpt-4.1-mini.
+- `compare_backends.py` already runs the golden ITBs against any deployment:
+  `AZURE_OPENAI_CHAT_MODEL=<deployment> ... --backends framework --out .runs/models/<name>`. Its
+  output then goes through the same code gates, the citation evaluator and the LLM judges as before.
+
+**Small fixes in the same change**
+- The citation evaluator reuses the existing version when its code is unchanged. Versions are
+  immutable, so a new upload is only needed when the code changes; this is the same rule as for the agent's versions.
+- Stored proposals **expire for approval** after `BIDDESK_APPROVAL_TTL_HOURS` (default 72). The age
+  check sits in the same conditional UPDATE, against the database clock, so it can't race and
+  app-server clocks don't matter. The API returns **410 Gone** and the UI shows "Expired: run it
+  again". Rejecting is still allowed, because it writes nothing. A test caught a bug in the first version:
+  another user's claim was being reported as "expired" instead of "not yours".

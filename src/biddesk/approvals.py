@@ -30,6 +30,15 @@ class AlreadyResolved(Exception):
     """Someone (another replica, an earlier click) already decided this run."""
 
 
+class Expired(Exception):
+    """The proposal is older than settings.approval_ttl_hours and can no longer be approved."""
+
+
+def _ttl_minutes() -> int:
+    from .config import settings
+    return int(settings.approval_ttl_hours * 60)
+
+
 def save(record: dict, user: str, backend: str) -> bool:
     """Store a proposal awaiting approval. Returns False (and logs) if it couldn't be stored, in which
     case the run still works from memory, as before, but won't survive a restart."""
@@ -46,12 +55,19 @@ def save(record: dict, user: str, backend: str) -> bool:
 
 
 def claim(run_id: str, user: str, approve: bool) -> None:
-    """Atomically mark the run decided by `user`. Raises AlreadyResolved if it was decided before."""
+    """Atomically mark the run decided by `user`. Raises AlreadyResolved if it was decided before, or
+    Expired if this is an approval and the proposal is past its time limit. The age check is in the
+    same UPDATE, against the database clock, so it can't race and app-server clocks don't matter."""
     n = _db().execute(
         "UPDATE dbo.pending_approval SET resolved_at = SYSUTCDATETIME(), approved = ?, resolved_by = ? "
-        "WHERE run_id = ? AND requested_by = ? AND resolved_at IS NULL",
-        1 if approve else 0, user, run_id, user)
+        "WHERE run_id = ? AND requested_by = ? AND resolved_at IS NULL "
+        "AND (? = 0 OR created_at > DATEADD(minute, -?, SYSUTCDATETIME()))",
+        1 if approve else 0, user, run_id, user, 1 if approve else 0, _ttl_minutes())
     if n != 1:
+        row = load(run_id)
+        if (approve and row and row["requested_by"] == user and row["resolved_at"] is None
+                and (row.get("age_minutes") or 0) >= _ttl_minutes()):
+            raise Expired(run_id)
         raise AlreadyResolved(run_id)
 
 
@@ -65,7 +81,9 @@ def record_result(run_id: str, result: dict) -> None:
 
 def load(run_id: str) -> dict | None:
     rows = _db().query("SELECT run_id, itb_id, requested_by, backend, proposed_json, snapshot_json, "
-                    "resolved_at, approved, resolved_by, result_json FROM dbo.pending_approval WHERE run_id = ?", run_id)
+                    "resolved_at, approved, resolved_by, result_json, "
+                    "DATEDIFF(minute, created_at, SYSUTCDATETIME()) AS age_minutes "
+                    "FROM dbo.pending_approval WHERE run_id = ?", run_id)
     return rows[0] if rows else None
 
 
@@ -78,7 +96,10 @@ def snapshot(row: dict) -> dict:
         snap["proposal"] = snap.get("proposal", {}) | {
             "approved": bool(row["approved"]), "approved_by": row["resolved_by"],
             "writes": result.get("writes", []), "final_text": result.get("final_text", "")}
-    return snap | {"awaiting_approval": row["resolved_at"] is None, "restored": True, "done": True, "error": None}
+    pending = row["resolved_at"] is None
+    expired = pending and (row.get("age_minutes") or 0) >= _ttl_minutes()
+    return snap | {"awaiting_approval": pending and not expired, "expired": expired,
+                   "restored": True, "done": True, "error": None}
 
 
 def resolve_restored(row: dict, approve: bool) -> dict:

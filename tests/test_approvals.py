@@ -20,12 +20,14 @@ class FakeTable:
             assert run_id not in self.rows, "primary key"
             self.rows[run_id] = {"run_id": run_id, "itb_id": itb_id, "requested_by": user, "backend": backend,
                                  "proposed_json": proposed, "snapshot_json": snap, "resolved_at": None,
-                                 "approved": None, "resolved_by": None, "result_json": None}
+                                 "approved": None, "resolved_by": None, "result_json": None, "age_minutes": 0}
             return 1
         if "SET resolved_at" in sql:
-            approved, resolved_by, run_id, user = p
+            approved, resolved_by, run_id, user, approving, ttl_minutes = p
             r = self.rows.get(run_id)
             if not r or r["requested_by"] != user or r["resolved_at"] is not None:
+                return 0
+            if approving and r["age_minutes"] >= ttl_minutes:
                 return 0
             r |= {"resolved_at": "now", "approved": approved, "resolved_by": resolved_by}
             return 1
@@ -139,3 +141,29 @@ def test_api_hides_another_users_stored_run(live_api, monkeypatch):
     h = {"x-ms-client-principal-name": USER}
     assert live_api.get("/api/live/runs/run-abc", headers=h).status_code == 404
     assert live_api.post("/api/live/runs/run-abc/approval", json={"approve": True}, headers=h).status_code == 403
+
+
+def test_a_stale_proposal_cannot_be_approved_but_can_be_rejected(table, fake_write):
+    approvals.save(RECORD, USER, "foundry")
+    table.rows["run-abc"]["age_minutes"] = 73 * 60  # default limit is 72 hours
+    snap = approvals.snapshot(approvals.load("run-abc"))
+    assert snap["expired"] and not snap["awaiting_approval"]
+    with pytest.raises(approvals.Expired):
+        approvals.resolve_restored(approvals.load("run-abc"), approve=True)
+    assert fake_write == [] and table.rows["run-abc"]["resolved_at"] is None
+    snap = approvals.resolve_restored(approvals.load("run-abc"), approve=False)  # closing it out still works
+    assert snap["proposal"]["approved"] is False and fake_write == []
+
+
+def test_a_fresh_proposal_is_not_expired(table):
+    approvals.save(RECORD, USER, "foundry")
+    table.rows["run-abc"]["age_minutes"] = 71 * 60
+    assert approvals.snapshot(approvals.load("run-abc"))["awaiting_approval"]
+
+
+def test_api_refuses_to_approve_a_stale_proposal_with_410(live_api, table, fake_write):
+    approvals.save(RECORD, USER, "framework")
+    table.rows["run-abc"]["age_minutes"] = 100 * 60
+    h = {"x-ms-client-principal-name": USER}
+    r = live_api.post("/api/live/runs/run-abc/approval", json={"approve": True}, headers=h)
+    assert r.status_code == 410 and fake_write == []

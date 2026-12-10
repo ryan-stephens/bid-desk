@@ -297,6 +297,7 @@ function model(run) {
     if (d.recommendation === "NO_BID" && !p) appr = { state: "skipped", meta: "Not needed" };
     else if (!p) appr = failed ? { state: "failed", meta: "Stopped" } : { state: "running", meta: "Drafting entry" };
     else if (run.awaiting_approval) appr = { state: "waiting", meta: "Waiting for approver" };
+    else if (run.expired) appr = { state: "skipped", meta: "Expired: run it again" };
     else if (p.approved === true) appr = { state: "done", meta: "Approved" };
     else if (p.approved === false) appr = { state: "rejected", meta: "Rejected" };
     else if (!(p.requested || []).length && !writeEv) appr = { state: "skipped", meta: "No entry proposed" };
