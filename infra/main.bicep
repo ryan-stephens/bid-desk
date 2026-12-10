@@ -171,26 +171,18 @@ resource search 'Microsoft.Search/searchServices@2023-11-01' = {
     replicaCount: 1
     partitionCount: 1
     hostingMode: 'default'
-    // Entra (RBAC) data-plane auth works on every tier, Free included. Keys stay enabled while the
-    // running image still uses the admin key; switch to disableLocalAuth: true once it's retired.
-    disableLocalAuth: false
-    authOptions: { aadOrApiKey: { aadAuthFailureMode: 'http401WithBearerChallenge' } }
+    // Entra (RBAC) data-plane auth works on every tier, Free included. Keys are off: every caller
+    // (app MI, operator, scripts) uses a token and a Search data role. authOptions must be unset
+    // when local auth is disabled.
+    disableLocalAuth: true
     // Semantic ranker on the free plan (monthly allowance, no charge); Foundry IQ knowledge bases rerank with it.
     // Stated explicitly: an omitted value would let a redeploy switch it off.
     semanticSearch: 'free'
   }
 }
 
-// The key is read inside Azure and written straight to the vault; it never passes through
-// a deployment output, a pipeline variable or app settings.
-resource searchKeySecret 'Microsoft.KeyVault/vaults/secrets@2023-07-01' = {
-  parent: kv
-  name: 'search-admin-key'
-  properties: {
-    value: search.listAdminKeys().primaryKey
-    contentType: 'Azure AI Search admin key (Free tier has no Entra auth)'
-  }
-}
+// No Search key secret: the admin key was retired in Lesson 4 (the Key Vault secret was deleted
+// separately, since incremental deployments never delete resources).
 
 // ---------- Azure SQL (free offer, Entra-only auth) ----------
 resource sql 'Microsoft.Sql/servers@2023-08-01-preview' = {
