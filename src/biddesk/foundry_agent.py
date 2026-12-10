@@ -46,7 +46,8 @@ def assessment_schema() -> dict:
 
 def definition_spec() -> dict:
     """Plain-dict form of the definition: hashed to decide whether a new version is needed."""
-    return {"model": settings.chat_model, "instructions": RESEARCH, "tools": tool_schemas(),
+    return {"model": settings.chat_model, "instructions": RESEARCH, "temperature": settings.temperature,
+            "tools": tool_schemas(),
             "text_format": {"name": "assessment", "schema": assessment_schema()}}
 
 
@@ -63,6 +64,7 @@ def agent_definition():
     return PromptAgentDefinition(
         model=spec["model"],
         instructions=spec["instructions"],
+        temperature=spec["temperature"],  # version-level: the service rejects it per call when an agent is named
         # strict=False: check_crew_capacity has an optional argument, which strict mode can't express.
         # Arguments are validated in code anyway.
         tools=[FunctionTool(name=t["name"], description=t["description"], parameters=t["parameters"], strict=False)

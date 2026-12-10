@@ -23,6 +23,11 @@ class Settings:
     live_users: tuple[str, ...] = tuple(u.strip().lower() for u in os.environ.get("LIVE_USERS", "").split(",") if u.strip())
     max_agent_iterations: int = int(os.environ.get("MAX_AGENT_ITERATIONS", "12"))
     max_function_calls: int = int(os.environ.get("MAX_FUNCTION_CALLS", "20"))
+    # Sampling temperature for both backends. Extraction wants consistency, not variety: at the model
+    # default (1.0) the same ITB mapped a pay item differently across runs. In Foundry this is part of
+    # the agent version (per-call temperature is rejected with an agent_reference), so changing it
+    # creates a new version.
+    temperature: float = float(os.environ.get("BIDDESK_TEMPERATURE", "0"))
     # Which agent runtime live runs use. "framework": in-process Agent Framework agent calling the
     # model directly (the original path). "foundry": the versioned prompt agent in Foundry Agent Service.
     agent_backend: str = os.environ.get("BIDDESK_AGENT_BACKEND", "framework")

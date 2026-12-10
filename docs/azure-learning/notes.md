@@ -126,3 +126,25 @@ Try it: `scripts/run_foundry_itb.py ITB-1001`.
    - Still unverified: whether `conversations.create` works under Consumer alone.
 
 Sources: function calling (10-minute expiry): https://learn.microsoft.com/azure/foundry/agents/how-to/tools/function-calling · retention: https://learn.microsoft.com/azure/foundry/agents/concepts/runtime-components · RBAC: https://learn.microsoft.com/azure/foundry/concepts/rbac-foundry · Consumer data actions: https://learn.microsoft.com/azure/role-based-access-control/built-in-roles/ai-machine-learning
+
+## Lesson 2, closing: agent version 2 and a two-backend comparison (2026-12-10)
+
+**Change:** prompt v2 adds one mapping rule: catalog codes name width, pattern and material, not colour. `BIDDESK_TEMPERATURE` (default 0) now applies to both backends.
+- In Foundry, temperature lives in the agent version, so the changed definition hash produced **`bid-desk-triage:2`** automatically on the next run.
+- In Agent Framework it's `Agent(default_options={"temperature": ...})`.
+
+**Method:** `scripts/compare_backends.py` runs every golden ITB on both backends and scores them with the CI eval code (`score_run`, `gate`). It **rejects every write**, and it saves to `.runs/compare/`, never to `data/runs/`. That matters because `evals --live` approves writes and re-records Replay. Ten runs cost about $0.18.
+
+| Backend | Decisions | Codes | Rules exact | Citations | Gates |
+|---|---|---|---|---|---|
+| foundry (`bid-desk-triage:2`) | 5/5 | 100% | 100% | 100% | PASS |
+| framework (prompt v2, temp 0) | 5/5 | 100% | 100% | 86.7% | FAIL (citations) |
+| recorded v1 runs (`data/runs`) | 5/5 | 88% | 80% | 100% | PASS |
+
+- **The fix worked on both paths.** ITB-1001 is BID with the yellow line coded PM-101, and ITB-1002's codes went from 0/3 in the old recording to 3/3.
+- **Framework ITB-1003 fabricated a citation.** It cited `mutcd-Section_3B_01-0` twice, a plausible MUTCD id that none of its 4 searches returned. The citation check in code caught it, and the decision was still right.
+  - This is the textbook case for "verify citations against this run's retrieval": a model at temperature 0 will still invent a well-formed reference.
+- **Temperature 0 isn't determinism.** One sample per ITB per backend is evidence, not proof. Before switching the default backend, repeat the comparison (or run it in CI on a schedule).
+- Foundry cost about 17% more per run ($0.0181 vs $0.0154 mean) and took longer (44.7 s vs 36.2 s). Plausible causes: the version's JSON schema and tool definitions on every turn, and conversation history replayed as input. Worth checking token counts in traces (Lesson 3).
+
+**Surprise: serverless SQL auto-pause.** The free-offer database pauses after 60 idle minutes (`autoPauseDelay: 60`). The first run of the batch hit a cold database and timed out at login (`TCP Provider: Timeout error [258]`). A real app needs a connect retry with backoff on the first query, or a warm-up ping. Our live demo has the same exposure.

@@ -32,7 +32,8 @@ def _agent() -> Agent:
         "max_duration_seconds": 120.0,
     })
     return Agent(client=client, name="bid-desk-intake", instructions=RESEARCH,
-                 tools=tools.READ_TOOLS + tools.WRITE_TOOLS)
+                 tools=tools.READ_TOOLS + tools.WRITE_TOOLS,
+                 default_options={"temperature": settings.temperature})
 
 
 def _args(fc) -> dict:
@@ -57,7 +58,7 @@ class Run:
         self.usage: dict = {}
         self.record: dict = {
             "run_id": self.id, "itb_id": itb_id, "prompt_version": PROMPT_VERSION, "model": settings.chat_model,
-            "agent_backend": self.backend,
+            "temperature": settings.temperature, "agent_backend": self.backend,
             "recorded_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "steps": [], "blocked_writes": [],
         }
         self.pending = []
