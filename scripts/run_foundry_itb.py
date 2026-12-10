@@ -11,7 +11,9 @@ The result goes to .runs/foundry/<itb>.json (gitignored). data/runs/ (Replay) is
 import argparse
 import asyncio
 import json
+import logging
 import os
+import time
 import sys
 from pathlib import Path
 
@@ -25,6 +27,8 @@ async def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("itb_id", nargs="?", default="ITB-1001")
     ap.add_argument("--approve", action="store_true", help="approve the proposed calendar write (default: reject)")
+    ap.add_argument("--hold-seconds", type=float, default=0,
+                    help="wait this long before the human decision (simulates a slow approver; the service expires a run after 10 min)")
     ap.add_argument("--out", default=str(ROOT / ".runs" / "foundry"))
     args = ap.parse_args()
     if not settings.foundry_project_endpoint:
@@ -36,8 +40,13 @@ async def main() -> int:
     print(f"agent {snap['agent']['name']}:{snap['agent']['version']}  conversation {snap['conversation_id']}")
     if snap["awaiting_approval"]:
         print("proposed:", json.dumps(snap["proposal"]["requested"]))
+        if args.hold_seconds:
+            print(f"holding the decision for {args.hold_seconds:.0f}s ...", flush=True)
+            await asyncio.sleep(args.hold_seconds)
+        t0 = time.monotonic()
         print("human decision:", "APPROVE" if args.approve else "REJECT (pass --approve to write)")
         snap = await run.resolve(approve=args.approve)
+        print(f"  follow-up to the agent took {time.monotonic() - t0:.1f}s; agent said: {(snap['proposal'].get('final_text') or '')[:160]}")
 
     d, g = snap["decision"], snap["grounding"]
     tools_used = [e["name"] for e in snap["events"] if e["type"] == "tool"]
@@ -58,4 +67,5 @@ async def main() -> int:
 
 
 if __name__ == "__main__":
+    logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
     sys.exit(asyncio.run(main()))

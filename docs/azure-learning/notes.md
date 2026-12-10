@@ -90,6 +90,8 @@ Try it: `scripts/run_foundry_itb.py ITB-1001`.
   - Code then correctly refused to price an uncoded item, `unpriced_items` fired, and the decision dropped to REVIEW.
 - **This is model variance, not the platform.** Same model, same instructions, same schema, one sample, and neither path sets `temperature`.
 - **It's also the design working.** An uncertain extraction degrades to REVIEW rather than a confident wrong BID.
+- **Second sample (the expiry run): the same miss, REVIEW again.** That's two out of two Foundry runs, against one recorded framework run, so it's less likely to be pure noise. We can't blame the backend without framework samples too, though. Measure it next: all 5 golden ITBs on both backends.
+- A small tell: Foundry evidence quotes include the table pipes and row number (`| 3 | 4" solid yellow ... |`), while the framework run's don't. Same tool, same text, different extraction habits.
 - In Foundry, `temperature` and `top_p` are part of the **agent version** (`PromptAgentDefinition`), so lowering them is a versioned change.
 
 ### Phase 2 open questions, answered
@@ -97,11 +99,21 @@ Try it: `scripts/run_foundry_itb.py ITB-1001`.
 1. **Can one call override the agent's Assessment schema?**
    - The docs don't say.
    - Live behaviour confirms the version-level `text.format` applies to every final message. After the rejection, the follow-up reply was the whole Assessment JSON again.
-   - Whether a per-call `text` parameter overrides it is untested. It needs a tiny live call.
+   - **Tested live: no.** A call with `agent_reference` plus `text={"format":{"type":"text"}}` returns **`400 Not allowed when agent is specified`**. The service rejects the request; it doesn't silently ignore the parameter.
+   - Same test for other parameters (rejected calls cost nothing):
+
+     | Rejected (locked to the version) | Accepted per call |
+     |---|---|
+     | `text`, `temperature`, `instructions` | `max_output_tokens` (honoured), `tool_choice`, `model`, `tools` (effect not verified) |
+
+   - The lesson: **anything that defines what the agent *is* belongs to the version.** Changing temperature or the output schema means a new version, which is exactly what makes a run record's `agent: name:version` trustworthy.
+   - If a step needs a different output shape (for example a plain-text post-approval acknowledgement), use either a second agent, or a plain model call without `agent_reference`.
 2. **Function-call expiry.**
    - Learn: "Runs expire 10 minutes after creation. Submit your tool outputs before they expire." The limit is total elapsed time, not per function.
    - A human approval routinely takes longer. Our design already covers this: the write runs in our code first, and closing the loop with the agent is best effort and logged.
-   - Not yet seen live: the exact error the service returns after 10 minutes.
+   - **Tested live: no expiry on this path.** We held the pending `add_to_bid_calendar` call for 660 s, which with research makes more than 11 minutes since the response that asked for it. The `function_call_output` was then accepted, and the agent replied in 7.5 s.
+   - Probable reason: in the conversations model, the pending call is just an item in a stored conversation, not a live "run" object with a timer like the Assistants-era runs. The 10-minute warning reads like it was carried over from that model. That's an inference, not documented.
+   - One test, on an API that's still moving. Keep the best-effort handling and re-test after SDK or API upgrades. A durable approval queue (state outside process memory) is still needed: a container restart loses `api._runs` whatever Foundry keeps.
 3. **Conversation retention.**
    - We use the basic setup: no capability host, so data sits in Microsoft-managed storage. Conversations, items and stored responses stay **60 days, then are deleted automatically** (expired IDs return 404). Deleted data can't be recovered.
    - The standard setup puts them in your own Cosmos DB (container `run-state-v1`), where you control the TTL.
