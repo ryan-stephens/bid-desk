@@ -32,7 +32,7 @@ Short, durable points picked up while upgrading Bid Desk. Newest lesson at the b
 
 ## Lesson 2: Foundry Agent Service with function tools (2026-12-09)
 
-Code: `src/biddesk/foundry_agent.py`, behind `BIDDESK_AGENT_BACKEND=foundry` (default `framework`).
+Code: `src/biddesk/foundry_agent.py`, behind `BIDDESK_AGENT_BACKEND=foundry` (code default `framework` for tests and laptop scripts; production runs `foundry` since 2026-12-10, set by `agentBackend` in Bicep).
 Try it: `scripts/run_foundry_itb.py ITB-1001`.
 
 **Two clients, two jobs** (`azure-ai-projects` 2.x).
@@ -421,3 +421,39 @@ before the date.
   workload shows that. The harness found three different breakages in about 10 minutes.
 - **Next candidate:** `gpt-5.4-mini` or `gpt-5.1` needs a quota request first (Foundry portal → Quota,
   Global Standard, Central US).
+
+**Decision (2026-12-10): no model replacement.** This is a learning project expected to finish
+before gpt-4.1-mini retires on 2027-04-14. After that date, Replay mode (recorded runs, no model
+calls) shows what the app does. The subscription's quota tier is **Free Tier** (checked with the
+`Microsoft.CognitiveServices/quotaTiers` API), and Free Tier can't request quota increases. Tiers rise
+automatically with usage and payment history, so GPT-5 quota wasn't reachable by request anyway.
+
+## Production switched to the Foundry backend (2026-12-10)
+
+**Second comparison, 5 golden ITBs per backend, live, writes rejected, about 10 cents per backend.**
+
+| | framework | foundry (`bid-desk-triage:2`) |
+|---|---|---|
+| Decisions / rules / codes / extraction | 5/5, all 1.0 | 5/5, all 1.0 |
+| Injection caught (ITB-1005) | yes | yes |
+| Citation validity | **0.89, gate FAIL** (ITB-1003 cited `ITB-1003` itself as a spec chunk, 2 of 4 valid) | 1.0 |
+| Mean cost / latency | $0.0105 / 46 s | $0.0097 / 46 s |
+
+- Version 2's lower temperature and clearer catalog wording fixed the yellow-line code miss from the first comparison.
+- The framework's false-source citation shows up again on ITB-1003, the same pattern Lesson 5's
+  custom evaluator flagged. The code check catches it every time, which is why it stays in code.
+
+**How the switch was done**
+- `param agentBackend` in `infra/main.bicep` now defaults to `foundry`, so every infrastructure deploy keeps it.
+- `scripts/deploy-app.sh` created revision `ca-biddesk--0000006` with `BIDDESK_AGENT_BACKEND=foundry`,
+  and `/api/config` reports `agent_backend: foundry`. The old revision was deactivated.
+- CI only runs `az containerapp update --image`, which keeps the environment variables, so a code
+  push can't flip the backend back.
+- **Rollback:** `AGENT_BACKEND=framework bash scripts/deploy-app.sh`. It takes one revision and changes no code.
+- The code default (`config.py`) stays `framework`, so tests, Replay and laptop scripts never need
+  Foundry. The choice of runtime is made per environment, in infrastructure, not in code.
+
+**What moved and what didn't.** The agent's definition (instructions, model, temperature, tool
+schemas, output schema) and its conversation now live in Foundry as a versioned prompt agent. Our
+code still runs every tool, verifies every quote and citation, decides BID / REVIEW / NO-BID, and
+holds the calendar write for a human. All four design rules are unchanged.
