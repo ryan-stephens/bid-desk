@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from biddesk.pipeline import Run  # noqa: E402
+from biddesk.pipeline import new_run  # noqa: E402
 
 
 async def main():
@@ -20,7 +20,7 @@ async def main():
     ap.add_argument("--out", default="data/runs")
     args = ap.parse_args()
     for itb in args.itb_ids:
-        run = Run(itb, user=os.environ.get("RECORD_USER", "operator (recording script)"))
+        run = new_run(itb, user=os.environ.get("RECORD_USER", "operator (recording script)"))
         snap = await run.start()
         if snap["awaiting_approval"]:
             snap = await run.resolve(approve=not args.reject)

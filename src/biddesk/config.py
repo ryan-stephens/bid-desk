@@ -15,6 +15,11 @@ class Settings:
     embed_model: str = os.environ.get("AZURE_OPENAI_EMBED_MODEL", "text-embedding-3-small")
     search_endpoint: str = os.environ.get("SEARCH_ENDPOINT", "")
     search_index: str = os.environ.get("SEARCH_INDEX", "specs")
+    # How search_specs retrieves: "index" (direct hybrid keyword + vector query) or "knowledge_base"
+    # (Foundry IQ knowledge base: keyword + semantic rerank at minimal effort, no LLM planning).
+    search_retrieval: str = os.environ.get("SEARCH_RETRIEVAL", "index")
+    search_knowledge_base: str = os.environ.get("SEARCH_KNOWLEDGE_BASE", "specs-kb")
+    search_knowledge_source: str = os.environ.get("SEARCH_KNOWLEDGE_SOURCE", "specs-ks")
     key_vault_uri: str = os.environ.get("KEY_VAULT_URI", "")
     sql_server: str = os.environ.get("SQL_SERVER", "")
     sql_database: str = os.environ.get("SQL_DATABASE", "biddesk")
@@ -23,6 +28,17 @@ class Settings:
     live_users: tuple[str, ...] = tuple(u.strip().lower() for u in os.environ.get("LIVE_USERS", "").split(",") if u.strip())
     max_agent_iterations: int = int(os.environ.get("MAX_AGENT_ITERATIONS", "12"))
     max_function_calls: int = int(os.environ.get("MAX_FUNCTION_CALLS", "20"))
+    # Sampling temperature for both backends. Extraction wants consistency, not variety: at the model
+    # default (1.0) the same ITB mapped a pay item differently across runs. In Foundry this is part of
+    # the agent version (per-call temperature is rejected with an agent_reference), so changing it
+    # creates a new version.
+    temperature: float = float(os.environ.get("BIDDESK_TEMPERATURE", "0"))
+    # Which agent runtime live runs use. "framework": in-process Agent Framework agent calling the
+    # model directly (the original path). "foundry": the versioned prompt agent in Foundry Agent Service.
+    agent_backend: str = os.environ.get("BIDDESK_AGENT_BACKEND", "framework")
+    # https://<account>.services.ai.azure.com/api/projects/<project>
+    foundry_project_endpoint: str = os.environ.get("FOUNDRY_PROJECT_ENDPOINT", "")
+    foundry_agent_name: str = os.environ.get("FOUNDRY_AGENT_NAME", "bid-desk-triage")
 
 
 settings = Settings()
@@ -31,5 +47,12 @@ settings = Settings()
 def credential():
     """Managed identity in Azure (AZURE_CLIENT_ID selects the user-assigned one), az CLI on the laptop."""
     from azure.identity import DefaultAzureCredential
+
+    return DefaultAzureCredential(exclude_interactive_browser_credential=True)
+
+
+def async_credential():
+    """The same credential chain for async clients (azure-ai-projects .aio)."""
+    from azure.identity.aio import DefaultAzureCredential
 
     return DefaultAzureCredential(exclude_interactive_browser_credential=True)

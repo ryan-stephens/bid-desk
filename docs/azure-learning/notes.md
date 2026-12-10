@@ -1,0 +1,234 @@
+# Azure AI learning notes
+
+Short, durable points picked up while upgrading Bid Desk. Newest lesson at the bottom.
+
+## Lesson 1: the audit (2026-12-09)
+
+**Naming has moved fast; match the docs to the era.**
+- *Azure AI Studio* became *Azure AI Foundry*, which became **Microsoft Foundry**. *Azure AI Services* is now *Foundry Tools*.
+- "Foundry (classic)" docs live at `learn.microsoft.com/azure/foundry-classic/`. Current docs are at `/azure/foundry/`. Check the URL before trusting a sample.
+- Old → new vocabulary: Assistants → **agent versions**; threads → **conversations**; messages → **items**; runs → **responses**; `create_agent()` → **`create_version()`**.
+- The Assistants API retired on 26 Aug 2026. Classic agents retire on 31 Mar 2027.
+
+**One resource, many projects.**
+- A Foundry resource is a `Microsoft.CognitiveServices/accounts` of kind `AIServices`. Projects are child resources (`accounts/projects`).
+- Model deployments belong to the account. Agents, conversations and connections belong to a project.
+- Two endpoints matter:
+  - Project endpoint: `https://<account>.services.ai.azure.com/api/projects/<project>`, used by `azure-ai-projects`.
+  - OpenAI v1 endpoint: `https://<account>.openai.azure.com/openai/v1/`, used for plain model calls. The v1 routes need no monthly `api-version`.
+
+**"Chat client" doesn't mean Chat Completions.**
+- In Agent Framework 1.x, `OpenAIChatClient` calls the **Responses API**. Read the library, not the class name.
+
+**Identity first.**
+- `DefaultAzureCredential` tries, in order: environment variables, workload identity, **managed identity**, then dev logins such as the az CLI. The same code works in Container Apps and on a laptop.
+- With a *user-assigned* identity, `AZURE_CLIENT_ID` tells it which one to use.
+- `disableLocalAuth: true` on the Foundry account means API keys simply don't work. That is the strongest "no keys" guarantee, because it's enforced by the service, not by code review.
+- RBAC is *principal + role + scope*. Calling a model needs *Cognitive Services OpenAI User*. Creating and running **agents** needs **Foundry User** (formerly *Azure AI User*) on the project. *Foundry Agent Consumer* is the least-privilege role for invoke-only callers.
+
+**Agent vs workflow.**
+- Bid Desk is a *deterministic workflow with an agent inside*. Code owns the order of steps, the decision, and the write gate. The model only researches and proposes.
+- That split is what makes the platform swap safe: Foundry Agent Service can replace the tool-calling loop without touching the decision or the guardrails.
+
+## Lesson 2: Foundry Agent Service with function tools (2026-12-09)
+
+Code: `src/biddesk/foundry_agent.py`, behind `BIDDESK_AGENT_BACKEND=foundry` (default `framework`).
+Try it: `scripts/run_foundry_itb.py ITB-1001`.
+
+**Two clients, two jobs** (`azure-ai-projects` 2.x).
+- `AIProjectClient(endpoint=<project endpoint>, credential=DefaultAzureCredential())` handles *management*: `agents.create_version`, `agents.get`.
+- `project.get_openai_client()` returns a plain OpenAI client pointed at `<project endpoint>/openai/v1`. Its tokens are for the `https://ai.azure.com/.default` audience. It handles *runtime*: `conversations.create`, `responses.create`.
+- Use the async variants (`azure.ai.projects.aio`, `azure.identity.aio`) inside FastAPI.
+
+**Prompt agent = a versioned definition, not running code.**
+- `PromptAgentDefinition(model, instructions, tools, text)` is stored in the project. `create_version` makes an immutable, numbered version.
+- Every call names its version: `extra_body={"agent_reference": {"type": "agent_reference", "name": ..., "version": ...}}`. A run record therefore says exactly which prompt, tools and schema produced it.
+- Creating a version on every deploy would pile up versions. We hash the definition into version `metadata` and create a new version only when the hash changes.
+- Structured output (`text.format` json_schema) lives *in the version*. It applies to every final message the agent sends, not per call. That's why the post-approval reply is JSON too (see open questions).
+
+**Function tools are a contract, not an execution.**
+- A `FunctionTool` is a name, a description and a JSON schema. The service never runs our code. It returns `function_call` items (`name`, `arguments`, `call_id`), and we answer with `function_call_output` items that carry the same `call_id`.
+- So *we* decide per call: run it (read tools), refuse it (a write during research), or hold it for a human (a write during propose). The guardrails stayed in code and didn't move to the platform.
+- We derived the schemas from the existing `@tool` definitions, so both paths share one source of truth.
+- `strict=True` needs every argument to be required. Our optional `night_work` argument rules it out, so we use `strict=False` and validate in code.
+
+**Conversations replace threads.**
+- A conversation stores *items*, which include tool calls and tool outputs as well as messages. Each `responses.create(conversation=id, input=[...])` adds to it.
+- Responses are synchronous by default, so there's no run-polling loop as in the old Assistants API.
+- Conversations are stored server-side. That gives durable state and portal traces, but it's also data you now retain (see open questions).
+
+**RBAC for agents.**
+- Agents are *data-plane* operations on the **project**, so the role is **Foundry User** (`53ca6127-db72-4b80-b1b0-d745d6d5456d`), scoped to the project. Assign by GUID, because the role names were renamed recently.
+- Learn's RBAC page says not to use `Cognitive Services *` roles for Foundry work. We keep *Cognitive Services OpenAI User* only while the framework path still exists.
+- *Foundry Agent Consumer* is the least-privilege "invoke only" role. A runtime identity that never creates versions could use it if a deploy step owns `create_version`.
+
+**Tracing.**
+- `AIProjectInstrumentor().instrument(enable_content_recording=False)` emits GenAI spans for the project and Responses calls.
+- We add our own `invoke_agent` and `execute_tool` spans with `gen_ai.agent.name/version` and `gen_ai.tool.name` attributes.
+- Server-side prompt-agent traces appear in the Foundry portal only after App Insights is connected to the project (a later lesson).
+
+## Lesson 2, live: first run against Azure (2026-12-09)
+
+**Preview the deploy with `what-if` first.** `az deployment group what-if` is ARM's dry run: it lists every create, modify and delete, applies nothing, and is free.
+- Most "Modify" rows are noise: unresolved `reference()` expressions and read-only properties the server fills in (`currentCapacity`, `endpoints`, `runningStatus`).
+- Read it looking for **parameter defaults that overwrite live values**. Ours would have blanked `LIVE_USERS`, locking everyone out of live mode, and reset `minReplicas` to 0, because `deploy-app.sh` only passed them when they were set in the shell. Fixed: the script now carries the live values forward, the same way it already did for the image.
+- Incremental mode leaves alone anything not in the template. Easy Auth survived because its resource was simply absent from the deployment.
+
+**Container Apps revisions.**
+- A template change (env vars, image, scale) creates a new **revision**. Bicep without `revisionSuffix` names it `0000004`, while CI names it `g<sha>`. With `latestRevision: true`, traffic follows the new one.
+- An old revision with 0% traffic is still **running** if its `minReplicas` is 1. Scale-to-zero only happened once the superseded revision was deactivated.
+- GitHub scheduled workflows aren't guaranteed to run: the demo-scale revert set for Dec 9 12:00 UTC never ran. Check after any scheduled change to cost.
+
+**The async SDKs need `aiohttp`.** `azure.identity.aio` and `azure.ai.projects.aio` use azure-core's async transport, which imports `aiohttp` and doesn't install it. The unit tests injected fake clients, so only the first live run caught this. It's now a project dependency, so the container image needed the fix too.
+
+**RBAC worked first time, with no 403.** The Foundry User assignment created by the deploy reached the data plane before the first call.
+
+**First Foundry run (ITB-1001, $0.021, 15 tool calls)**
+- Agent `bid-desk-triage:1`; evidence 6/6, citations 4/4; the write was held, then rejected by the human.
+- **The decision differed: REVIEW, where the recorded framework run says BID.**
+  - The model left the "4" solid yellow line" pay item with `code: null`. The catalog code PM-101 is "4" solid line", with no colour. The golden label and the framework run both say PM-101.
+  - Code then correctly refused to price an uncoded item, `unpriced_items` fired, and the decision dropped to REVIEW.
+- **This is model variance, not the platform.** Same model, same instructions, same schema, one sample, and neither path sets `temperature`.
+- **It's also the design working.** An uncertain extraction degrades to REVIEW rather than a confident wrong BID.
+- **Second sample (the expiry run): the same miss, REVIEW again.** That's two out of two Foundry runs, against one recorded framework run, so it's less likely to be pure noise. We can't blame the backend without framework samples too, though. Measure it next: all 5 golden ITBs on both backends.
+- A small tell: Foundry evidence quotes include the table pipes and row number (`| 3 | 4" solid yellow ... |`), while the framework run's don't. Same tool, same text, different extraction habits.
+- In Foundry, `temperature` and `top_p` are part of the **agent version** (`PromptAgentDefinition`), so lowering them is a versioned change.
+
+### Phase 2 open questions, answered
+
+1. **Can one call override the agent's Assessment schema?**
+   - The docs don't say.
+   - Live behaviour confirms the version-level `text.format` applies to every final message. After the rejection, the follow-up reply was the whole Assessment JSON again.
+   - **Tested live: no.** A call with `agent_reference` plus `text={"format":{"type":"text"}}` returns **`400 Not allowed when agent is specified`**. The service rejects the request; it doesn't silently ignore the parameter.
+   - Same test for other parameters (rejected calls cost nothing):
+
+     | Rejected (locked to the version) | Accepted per call |
+     |---|---|
+     | `text`, `temperature`, `instructions` | `max_output_tokens` (honoured), `tool_choice`, `model`, `tools` (effect not verified) |
+
+   - The lesson: **anything that defines what the agent *is* belongs to the version.** Changing temperature or the output schema means a new version, which is exactly what makes a run record's `agent: name:version` trustworthy.
+   - If a step needs a different output shape (for example a plain-text post-approval acknowledgement), use either a second agent, or a plain model call without `agent_reference`.
+2. **Function-call expiry.**
+   - Learn: "Runs expire 10 minutes after creation. Submit your tool outputs before they expire." The limit is total elapsed time, not per function.
+   - A human approval routinely takes longer. Our design already covers this: the write runs in our code first, and closing the loop with the agent is best effort and logged.
+   - **Tested live: no expiry on this path.** We held the pending `add_to_bid_calendar` call for 660 s, which with research makes more than 11 minutes since the response that asked for it. The `function_call_output` was then accepted, and the agent replied in 7.5 s.
+   - Probable reason: in the conversations model, the pending call is just an item in a stored conversation, not a live "run" object with a timer like the Assistants-era runs. The 10-minute warning reads like it was carried over from that model. That's an inference, not documented.
+   - One test, on an API that's still moving. Keep the best-effort handling and re-test after SDK or API upgrades. A durable approval queue (state outside process memory) is still needed: a container restart loses `api._runs` whatever Foundry keeps.
+3. **Conversation retention.**
+   - We use the basic setup: no capability host, so data sits in Microsoft-managed storage. Conversations, items and stored responses stay **60 days, then are deleted automatically** (expired IDs return 404). Deleted data can't be recovered.
+   - The standard setup puts them in your own Cosmos DB (container `run-state-v1`), where you control the TTL.
+   - Explicit delete: `conversations.delete(id)`.
+   - Our run record already keeps everything we need, so the conversation is only a debugging aid.
+4. **Does Foundry Agent Consumer cover our runtime?**
+   - **Not by itself.** Its only data action is `accounts/AIServices/endpoints/interact/action`, for Responses calls against an agent.
+   - `agents.get` needs `agents/read`, and `create_version` needs `agents/write` (Foundry User).
+   - The documented least-privilege pattern is Consumer plus a custom role with only `agents/read`, which also allows reading conversations. Alternatively, a deploy step resolves or creates the version and hands the runtime a pinned version number.
+   - Still unverified: whether `conversations.create` works under Consumer alone.
+
+Sources: function calling (10-minute expiry): https://learn.microsoft.com/azure/foundry/agents/how-to/tools/function-calling · retention: https://learn.microsoft.com/azure/foundry/agents/concepts/runtime-components · RBAC: https://learn.microsoft.com/azure/foundry/concepts/rbac-foundry · Consumer data actions: https://learn.microsoft.com/azure/role-based-access-control/built-in-roles/ai-machine-learning
+
+## Lesson 2, closing: agent version 2 and a two-backend comparison (2026-12-10)
+
+**Change:** prompt v2 adds one mapping rule: catalog codes name width, pattern and material, not colour. `BIDDESK_TEMPERATURE` (default 0) now applies to both backends.
+- In Foundry, temperature lives in the agent version, so the changed definition hash produced **`bid-desk-triage:2`** automatically on the next run.
+- In Agent Framework it's `Agent(default_options={"temperature": ...})`.
+
+**Method:** `scripts/compare_backends.py` runs every golden ITB on both backends and scores them with the CI eval code (`score_run`, `gate`). It **rejects every write**, and it saves to `.runs/compare/`, never to `data/runs/`. That matters because `evals --live` approves writes and re-records Replay. Ten runs cost about $0.18.
+
+| Backend | Decisions | Codes | Rules exact | Citations | Gates |
+|---|---|---|---|---|---|
+| foundry (`bid-desk-triage:2`) | 5/5 | 100% | 100% | 100% | PASS |
+| framework (prompt v2, temp 0) | 5/5 | 100% | 100% | 86.7% | FAIL (citations) |
+| recorded v1 runs (`data/runs`) | 5/5 | 88% | 80% | 100% | PASS |
+
+- **The fix worked on both paths.** ITB-1001 is BID with the yellow line coded PM-101, and ITB-1002's codes went from 0/3 in the old recording to 3/3.
+- **Framework ITB-1003 fabricated a citation.** It cited `mutcd-Section_3B_01-0` twice, a plausible MUTCD id that none of its 4 searches returned. The citation check in code caught it, and the decision was still right.
+  - This is the textbook case for "verify citations against this run's retrieval": a model at temperature 0 will still invent a well-formed reference.
+- **Temperature 0 isn't determinism.** One sample per ITB per backend is evidence, not proof. Before switching the default backend, repeat the comparison (or run it in CI on a schedule).
+- Foundry cost about 17% more per run ($0.0181 vs $0.0154 mean) and took longer (44.7 s vs 36.2 s). Plausible causes: the version's JSON schema and tool definitions on every turn, and conversation history replayed as input. Worth checking token counts in traces (Lesson 3).
+
+**Surprise: serverless SQL auto-pause.** The free-offer database pauses after 60 idle minutes (`autoPauseDelay: 60`). The first run of the batch hit a cold database and timed out at login (`TCP Provider: Timeout error [258]`). A real app needs a connect retry with backoff on the first query, or a warm-up ping. Our live demo has the same exposure.
+
+## Lesson 3: Foundry server-side traces in App Insights (2026-12-10)
+
+**What a project connection is.** A connection (`accounts/projects/connections`) is a child resource of the project that records *where* an external resource is and *how* to authenticate to it.
+- For tracing it's category `AppInsights`, pointing at our existing `appi-biddesk-*`.
+- Our App Insights has local auth disabled, so the connection uses **`authType: ProjectManagedIdentity`**: the project's own system-assigned identity ingests. That's the only Entra option an AppInsights connection accepts; plain `ManagedIdentity` is rejected. One AppInsights connection per project.
+- In Bicep the enum is newer than the 2025-06-01 type definitions, so it's `any('ProjectManagedIdentity')`.
+
+**Writing and reading are different roles.**
+- **Monitoring Metrics Publisher** for the project's identity on App Insights lets it write traces.
+- **Log Analytics Reader** on App Insights lets you query them and use the portal's Traces view.
+- If the tables are protected, reading content also needs Privileged Monitoring Data Reader.
+
+**No app change, no new revision.** The deploy only added the connection and two role assignments. Server-side traces need no code.
+
+**Querying through the App Insights resource uses the classic table names.**
+- The resource-context API is `api.loganalytics.io/v1/<appi resource id>/query`.
+- It uses `requests`, `dependencies`, `traces` with `timestamp` and `cloud_RoleName`. The workspace names (`AppRequests`, `TimeGenerated`) fail there.
+- `first` is a reserved word in KQL.
+
+**What the server-side trace of one run contained** (ITB-1003, `cloud_RoleName == "responsesapi"`):
+- One `invoke_agent bid-desk-triage:<v>` span per `responses.create`; 6 calls produced 6 separate traces.
+- Inside them, `chat gpt-4.1-mini-2025-04-14` spans with token usage, and `execute_tool multi_tool_use.parallel` when the model batches several function calls in one turn.
+- **Full content is recorded server-side:**
+  - `gen_ai.input.messages` (up to 41 KB per span: the whole ITB, tool outputs and instructions)
+  - `gen_ai.output.messages`, `gen_ai.tool.call.arguments`, `gen_ai.tool.definitions`
+  - `user.id` (the caller's object id) and content-filter results
+- Our client-side `enable_sensitive_data=False` doesn't govern the service's own spans. The documented mitigation (preview) is to route sensitive attributes to the protected `AppGenAIContent` table, using the subscription-level feature `protectGenAISensitiveData`.
+- **Token usage explains the cost gap:**
+  - Each turn re-sends the whole conversation, about 10–11k input tokens growing per turn.
+  - Most of it is a **prompt-cache hit** (4,264, then 10,024, then 10,920 cached), billed at a discount.
+  - Our `est_cost_usd` uses list prices with no cache discount, so it overstates both backends.
+- The traces count against the 0.2 GB/day Log Analytics cap. Hitting the cap also stops the app's own telemetry for the day.
+
+**Bug found: a spurious agent version 3.**
+- The comparison created v2 with `additionalProperties: false` in every tool schema; the next standalone run created v3 without it.
+- Cause: `FunctionTool.parameters()` returns **one cached dict per tool**, and the framework path's request code makes it strict *in place*. Our Foundry definition was derived from that shared dict, so its hash depended on whether a framework run had happened earlier in the process.
+- Fix:
+  - Build schemas fresh from each tool's Pydantic `input_model` (identical output, a new dict per call) and set `additionalProperties: false` explicitly.
+  - Resolve versions by searching **all** versions for the hash, not just the latest. Returning to an earlier definition re-pins its version, which is a rollback, instead of minting a duplicate.
+  - Verified live: the current code resolves to **v2**, and v3 is an unused orphan.
+- The lesson: a content hash is only as stable as the value it hashes. Never hash a shared mutable object.
+
+### Open questions
+- Delete orphan version `bid-desk-triage:3`? (`agents.delete_version`; harmless to keep.)
+- Turn on the protected `AppGenAIContent` table (preview; subscription feature registration and a new role), or accept content in traces because the data is synthetic?
+- The first three `invoke_agent` spans had `execute_tool` children but no `chat` span. Is that sampling, or how the service models tool-only turns?
+- Correlation: in the container, does `AIProjectInstrumentor` propagate W3C `traceparent` so the app's `biddesk.run` trace links to the service's spans? Locally there was nothing to link, because the laptop doesn't export telemetry.
+- Make `est_cost_usd` use the reported cached-token counts.
+
+## Lesson 4: Foundry IQ (knowledge bases) for spec search (2026-12-10)
+
+**What Foundry IQ is.** It's Azure AI Search's newer, higher-level API.
+- A **knowledge source** wraps content: here, our `specs` index. A **knowledge base** retrieves across one or more knowledge sources, with an optional LLM for query planning and answer synthesis.
+- An agent can call a knowledge base as an **MCP tool**, or an app can call `retrieve` directly. Search was renamed "Foundry IQ (Azure AI Search)" in the docs.
+
+**Integration choice: our tool calls the knowledge base, not the model.**
+- `search_specs` stays a function tool that our code executes. Inside, it calls `KnowledgeBaseRetrievalClient.retrieve`.
+- Our code still sees every returned chunk, so the **citation check is unchanged**. Our code still builds the **state filter**, sent per request as `filterAddOn`. Both backends get it.
+- The Foundry-native alternative, an agent MCP tool (`knowledge_base_retrieve` over a `RemoteTool` project connection), runs server-side. We would then have to rebuild "what was retrieved" from `mcp_call` items, the model would control the query, and the framework backend wouldn't have it.
+
+**Free tier facts, checked against the docs (Lesson 1 had one wrong):**
+- **Search RBAC (Entra) works on every tier, including Free.** The Lesson 1 audit repeated the repo's claim that it doesn't. Free lacks only *outbound* managed identity, meaning Search calling other services.
+  - Done: `authOptions: aadOrApiKey`, with keys still on for the old image. The app gets **Search Index Data Reader**; the operator gets **Search Service Contributor** (objects) and **Search Index Data Contributor** (documents).
+  - Owner and Contributor are control-plane only: they can't query or create search objects.
+- Knowledge bases run on Free: up to 3, with a free monthly retrieval-token allowance. `centralus` supports agentic retrieval and the semantic ranker.
+- At **`minimal` reasoning effort with `extractiveData` output, no LLM is involved.** That means no model cost, and no need for the outbound identity that Free lacks.
+- A knowledge source needs a **semantic configuration** on the index (the ranker reranks with it). Adding one is an in-place index update.
+- `semanticSearch: 'free'` is now pinned in Bicep: what-if showed a redeploy would otherwise drop it.
+- API constraints we hit:
+  - `max_output_documents` must be **50–200**, so the top-4 cut is ours, by `reranker_score`.
+  - The retrieval client takes `knowledge_base_name=` as a keyword argument.
+
+**Result: on Free, the knowledge base retrieves worse than our hybrid query.**
+- Over 28 real queries from the comparison runs: mean overlap 0.42, the same top-1 on 11/28, **empty results for 2 Nebraska queries**. Nebraska is federal-only, and those queries had no keyword match in MUTCD.
+- Spot checks favoured the index path. "Thermoplastic crosswalk" returned *Design of Crosswalk Markings* from the index, against *Materials* from the knowledge base.
+- Cause: our index has **no vectorizer**, so knowledge-base retrieval is keyword plus semantic rerank with no vector leg. Our hybrid query embeds the query in code. A vectorizer would need Search to call the embedding model with its own managed identity, which means the Basic tier (a monthly cost), because our Foundry account rejects keys.
+- **Decision: `SEARCH_RETRIEVAL=index` stays the default.** The knowledge-base path is available and tested: one live ITB-1003 run gave REVIEW (correct), 4/4 citations valid, $0.0103.
+- The lesson: "use the platform's retrieval" isn't automatically an upgrade. Measure retrieval on your own queries before switching. The platform version can lose a capability your hand-built path had.
+
+### Open questions
+- Is a Basic tier with a vectorizer (hybrid plus semantic rerank in the knowledge base) worth the monthly cost? It needs a measured retrieval comparison first, ideally with labelled relevant chunks per query, since we have none yet.
+- Remove the `search-admin-key` Key Vault secret and set `disableLocalAuth: true` once this branch's image is deployed (the new code reads no key).
+- Should an empty retrieval tell the model something explicit ("no matching spec text for this state")? That would discourage inventing citations.

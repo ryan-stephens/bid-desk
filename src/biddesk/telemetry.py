@@ -22,4 +22,8 @@ def setup() -> None:
     configure_azure_monitor(connection_string=settings.appinsights, credential=credential(),
                             resource=create_resource(), enable_live_metrics=False)
     enable_instrumentation(enable_sensitive_data=False)
+    if settings.agent_backend == "foundry":
+        # GenAI spans for azure-ai-projects / Responses calls; message content stays off.
+        from azure.ai.projects.telemetry import AIProjectInstrumentor
+        AIProjectInstrumentor().instrument(enable_content_recording=False)
     log.info("telemetry -> Application Insights")

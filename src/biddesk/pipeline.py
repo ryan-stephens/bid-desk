@@ -32,7 +32,8 @@ def _agent() -> Agent:
         "max_duration_seconds": 120.0,
     })
     return Agent(client=client, name="bid-desk-intake", instructions=RESEARCH,
-                 tools=tools.READ_TOOLS + tools.WRITE_TOOLS)
+                 tools=tools.READ_TOOLS + tools.WRITE_TOOLS,
+                 default_options={"temperature": settings.temperature})
 
 
 def _args(fc) -> dict:
@@ -40,26 +41,66 @@ def _args(fc) -> dict:
     return json.loads(a) if isinstance(a, str) else dict(a or {})
 
 
+# USD per 1M tokens, gpt-4.1-mini Global Standard list prices. Cached input (a prompt-cache hit on a
+# repeated prefix: instructions, tool schemas, earlier turns) is billed at a quarter of the input price.
+PRICE_PER_M = {"input": 0.40, "cached_input": 0.10, "output": 1.60}
+
+
 def _usage(result, totals: dict) -> None:
     u = getattr(result, "usage_details", None) or {}
-    for k in ("input_token_count", "output_token_count"):
+    for k in ("input_token_count", "output_token_count", "cache_read_input_token_count"):
         totals[k] = totals.get(k, 0) + int(u.get(k) or 0)
+
+
+def estimate_cost(usage: dict) -> float:
+    """input_token_count includes the cached tokens; price those at the cached rate."""
+    cached = usage.get("cache_read_input_token_count", 0)
+    fresh = usage.get("input_token_count", 0) - cached
+    return (fresh * PRICE_PER_M["input"] + cached * PRICE_PER_M["cached_input"]
+            + usage.get("output_token_count", 0) * PRICE_PER_M["output"]) / 1e6
 
 
 class Run:
     """One invitation's run. Held in memory between the propose step and the human's approval."""
 
+    backend = "framework"
+
     def __init__(self, itb_id: str, user: str = "anonymous"):
         self.id = f"run-{uuid.uuid4().hex[:12]}"
         self.ctx = tools.RunContext(run_id=self.id, itb_id=itb_id, user=user)
-        self.agent = _agent()
-        self.session = self.agent.create_session()
         self.usage: dict = {}
         self.record: dict = {
             "run_id": self.id, "itb_id": itb_id, "prompt_version": PROMPT_VERSION, "model": settings.chat_model,
+            "temperature": settings.temperature, "agent_backend": self.backend,
             "recorded_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "steps": [], "blocked_writes": [],
         }
         self.pending = []
+        self._init_agent()
+
+    # ---- the three model-facing steps; FoundryRun (foundry_agent.py) overrides these ----
+
+    def _init_agent(self) -> None:
+        self.agent = _agent()
+        self.session = self.agent.create_session()
+
+    async def _research(self) -> Assessment:
+        result = await self._run_until_settled(f"Assess invitation {self.ctx.itb_id}.",
+                                               options={"response_format": Assessment})
+        return result.value if isinstance(result.value, Assessment) else Assessment.model_validate_json(result.text)
+
+    async def _propose(self, prompt: str) -> dict:
+        """Ask for the calendar entry. Leaves the held write in self.pending; returns the proposal record."""
+        result = await self._run_until_settled(prompt)
+        self.pending = [r for r in result.user_input_requests if r.function_call is not None]
+        return {"requested": [{"tool": r.function_call.name, "arguments": _args(r.function_call)} for r in self.pending],
+                "agent_text": result.text}
+
+    async def _resolve_pending(self, approve: bool) -> str:
+        """Send the human's decision; on approval the tool runs (and validates) itself. Returns the final text."""
+        responses = [r.to_function_approval_response(approve) for r in self.pending]
+        result = await self.agent.run(Message(role="user", contents=responses), session=self.session)
+        _usage(result, self.usage)
+        return result.text
 
     def _step(self, name: str, t0: float, **extra):
         self.record["steps"].append({"step": name, "ms": round((time.perf_counter() - t0) * 1000)} | extra)
@@ -86,12 +127,11 @@ class Run:
         try:
             with tracer.start_as_current_span("biddesk.run") as span:
                 span.set_attributes({"biddesk.run_id": self.id, "biddesk.itb_id": self.ctx.itb_id,
-                                     "biddesk.prompt_version": PROMPT_VERSION, "biddesk.mode": "live"})
+                                     "biddesk.prompt_version": PROMPT_VERSION, "biddesk.mode": "live",
+                                     "biddesk.agent_backend": self.backend})
                 t0 = time.perf_counter()
                 with tracer.start_as_current_span("biddesk.research"):
-                    result = await self._run_until_settled(
-                        f"Assess invitation {self.ctx.itb_id}.", options={"response_format": Assessment})
-                    assessment = result.value if isinstance(result.value, Assessment) else Assessment.model_validate_json(result.text)
+                    assessment = await self._research()
                 self._step("research", t0)
                 self.record["assessment"] = assessment.model_dump()
 
@@ -118,13 +158,7 @@ class Run:
                     with tracer.start_as_current_span("biddesk.propose"):
                         prompt = PROPOSE.format(decision=decision.model_dump_json(include={"recommendation", "rules_fired"}),
                                                 itb_id=self.ctx.itb_id)
-                        result = await self._run_until_settled(prompt)
-                    self.pending = [r for r in result.user_input_requests if r.function_call is not None]
-                    self.record["proposal"] = {
-                        "requested": [{"tool": r.function_call.name, "arguments": _args(r.function_call)}
-                                      for r in self.pending],
-                        "agent_text": result.text,
-                    }
+                        self.record["proposal"] = await self._propose(prompt)
                     self._step("propose", t0)
                 span.set_attribute("biddesk.awaiting_approval", bool(self.pending))
         finally:
@@ -139,21 +173,29 @@ class Run:
             with tracer.start_as_current_span("biddesk.approval") as span:
                 span.set_attributes({"biddesk.run_id": self.id, "biddesk.approved": approve, "enduser.id": self.ctx.user})
                 t0 = time.perf_counter()
-                responses = [r.to_function_approval_response(approve) for r in self.pending]
-                result = await self.agent.run(Message(role="user", contents=responses), session=self.session)
-                _usage(result, self.usage)
+                final_text = await self._resolve_pending(approve)
                 self.pending = []
                 self.record["proposal"] |= {"approved": approve, "approved_by": self.ctx.user,
-                                            "writes": self.ctx.writes, "final_text": result.text}
+                                            "writes": self.ctx.writes, "final_text": final_text}
                 self._step("approval", t0)
         finally:
             tools.current.reset(token)
         return self.snapshot()
 
     def snapshot(self) -> dict:
-        cost = (self.usage.get("input_token_count", 0) * 0.40 + self.usage.get("output_token_count", 0) * 1.60) / 1e6
+        cost = estimate_cost(self.usage)
         return self.record | {"events": self.ctx.events, "retrieved_chunks": self.ctx.retrieved_chunks,
                               "awaiting_approval": bool(self.pending), "usage": self.usage | {"est_cost_usd": round(cost, 5)}}
+
+
+def new_run(itb_id: str, user: str = "anonymous") -> Run:
+    """The run for the configured backend. Replay mode never gets here."""
+    if settings.agent_backend == "foundry":
+        from .foundry_agent import FoundryRun
+        return FoundryRun(itb_id, user=user)
+    if settings.agent_backend != "framework":
+        raise ValueError(f"unknown BIDDESK_AGENT_BACKEND '{settings.agent_backend}' (framework | foundry)")
+    return Run(itb_id, user=user)
 
 
 def gather_facts(a: Assessment) -> dict:

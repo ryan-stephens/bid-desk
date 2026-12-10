@@ -24,6 +24,9 @@ param embedModel string = 'text-embedding-3-small'
 param liveUsers string = ''
 @description('Entra app registration client id for Easy Auth (from scripts/setup-auth.sh). Empty = auth off.')
 param authClientId string = ''
+@description('Agent runtime for live runs: framework (in-process Agent Framework) or foundry (Foundry Agent Service prompt agent).')
+@allowed([ 'framework', 'foundry' ])
+param agentBackend string = 'framework'
 
 var suffix = uniqueString(resourceGroup().id)
 var tags = { project: 'bid-desk', purpose: 'interview-demo' }
@@ -118,6 +121,25 @@ resource project 'Microsoft.CognitiveServices/accounts/projects@2025-06-01' = {
   }
 }
 
+// Server-side agent traces: Foundry Agent Service writes a trace of every prompt-agent response into
+// this App Insights, read back by the portal's Traces view. App Insights has local auth disabled, so the
+// connection authenticates with the project's own managed identity (the only Entra option an AppInsights
+// connection accepts). One AppInsights connection per project.
+resource projectTraces 'Microsoft.CognitiveServices/accounts/projects/connections@2025-06-01' = {
+  parent: project
+  name: 'appinsights-traces'
+  properties: {
+    category: 'AppInsights'
+    authType: any('ProjectManagedIdentity') // newer than this API version's enum; the service accepts it
+    target: appi.id
+    isSharedToAll: false
+    metadata: { ApplicationInsightsConnectionString: appi.properties.ConnectionString, ResourceId: appi.id }
+  }
+}
+
+// Project endpoint: one URL for agents, conversations and the project's OpenAI-compatible /openai/v1 route.
+var projectEndpoint = 'https://${foundry.properties.customSubDomainName}.services.ai.azure.com/api/projects/${project.name}'
+
 resource chat 'Microsoft.CognitiveServices/accounts/deployments@2025-06-01' = {
   parent: foundry
   name: chatModel
@@ -149,6 +171,13 @@ resource search 'Microsoft.Search/searchServices@2023-11-01' = {
     replicaCount: 1
     partitionCount: 1
     hostingMode: 'default'
+    // Entra (RBAC) data-plane auth works on every tier, Free included. Keys stay enabled while the
+    // running image still uses the admin key; switch to disableLocalAuth: true once it's retired.
+    disableLocalAuth: false
+    authOptions: { aadOrApiKey: { aadAuthFailureMode: 'http401WithBearerChallenge' } }
+    // Semantic ranker on the free plan (monthly allowance, no charge); Foundry IQ knowledge bases rerank with it.
+    // Stated explicitly: an omitted value would let a redeploy switch it off.
+    semanticSearch: 'free'
   }
 }
 
@@ -277,6 +306,8 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = {
             { name: 'BIDDESK_MODE', value: 'replay' }
             { name: 'LIVE_USERS', value: liveUsers }
             { name: 'SEARCH_INDEX', value: 'specs' }
+            { name: 'FOUNDRY_PROJECT_ENDPOINT', value: projectEndpoint }
+            { name: 'BIDDESK_AGENT_BACKEND', value: agentBackend }
           ]
         }
       ]
@@ -311,12 +342,17 @@ resource auth 'Microsoft.App/containerApps/authConfigs@2024-03-01' = if (!empty(
 
 // ---------- Role assignments (who, what, where) ----------
 var roles = {
-  openAiUser: '5e0bd9bd-7b93-4f28-af87-19fc36ad61bd'
+  openAiUser: '5e0bd9bd-7b93-4f28-af87-19fc36ad61bd' // framework path; Foundry docs steer new work to Foundry User
+  foundryUser: '53ca6127-db72-4b80-b1b0-d745d6d5456d' // formerly "Azure AI User": create agent versions, run responses/conversations
   kvSecretsUser: '4633458b-17de-408a-b874-0445c86b69e6'
   kvSecretsOfficer: 'b86a8fe4-44ce-4948-aee5-eccb2c155cd7'
   acrPull: '7f951dda-4ed3-4680-a7ca-43fe172d538d'
   acrPush: '8311e382-0749-4cb8-b61a-304f252e45ec'
   metricsPublisher: '3913510d-42f4-4e42-8a64-420c390055eb'
+  logAnalyticsReader: '73c42c96-874c-492b-b04d-ab87d138a893'
+  searchIndexReader: '1407120a-92aa-4202-b7e9-c0e197c71c8f' // query indexes and retrieve from knowledge bases
+  searchIndexContributor: '8ebe5a00-799e-43f5-93ac-243d3dce84a7' // load documents
+  searchServiceContributor: '7ca78c08-252a-4471-8644-bb5ff32d4ba0' // manage indexes, knowledge sources, knowledge bases
   contributor: 'b24988ac-6180-42a0-ab88-20f7382dd24c'
 }
 
@@ -342,6 +378,34 @@ resource appMetrics 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
   name: guid(appi.id, appId.id, roles.metricsPublisher)
   scope: appi
   properties: { principalId: appId.properties.principalId, principalType: 'ServicePrincipal', roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.metricsPublisher) }
+}
+
+// Search by Entra token instead of the admin key. The app only reads (queries, knowledge base retrieval).
+resource appSearch 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(search.id, appId.id, roles.searchIndexReader)
+  scope: search
+  properties: { principalId: appId.properties.principalId, principalType: 'ServicePrincipal', roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.searchIndexReader) }
+}
+
+// The operator builds the index, knowledge source and knowledge base (scripts/build_index.py).
+// Owner/Contributor are control-plane only: they can't create search objects or query without these.
+resource opSearchService 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(search.id, operatorObjectId, roles.searchServiceContributor)
+  scope: search
+  properties: { principalId: operatorObjectId, principalType: 'User', roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.searchServiceContributor) }
+}
+
+resource opSearchData 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(search.id, operatorObjectId, roles.searchIndexContributor)
+  scope: search
+  properties: { principalId: operatorObjectId, principalType: 'User', roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.searchIndexContributor) }
+}
+
+// The project's identity writes the server-side traces (ingestion is Entra-only).
+resource projectMetrics 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(appi.id, project.id, roles.metricsPublisher)
+  scope: appi
+  properties: { principalId: project.identity.principalId, principalType: 'ServicePrincipal', roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.metricsPublisher) }
 }
 
 resource deployPush 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
@@ -377,6 +441,27 @@ resource opOpenAi 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
   properties: { principalId: operatorObjectId, principalType: 'User', roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.openAiUser) }
 }
 
+// Foundry Agent Service is data-plane work on the project: create agent versions, conversations, responses.
+// Scoped to the project, not the account, so another project on the same account stays out of reach.
+resource appFoundryUser 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(project.id, appId.id, roles.foundryUser)
+  scope: project
+  properties: { principalId: appId.properties.principalId, principalType: 'ServicePrincipal', roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.foundryUser) }
+}
+
+resource opFoundryUser 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(project.id, operatorObjectId, roles.foundryUser)
+  scope: project
+  properties: { principalId: operatorObjectId, principalType: 'User', roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.foundryUser) }
+}
+
+// Reading traces (portal Traces view, KQL) is a separate permission from writing them.
+resource opLogs 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(appi.id, operatorObjectId, roles.logAnalyticsReader)
+  scope: appi
+  properties: { principalId: operatorObjectId, principalType: 'User', roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.logAnalyticsReader) }
+}
+
 resource opKv 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
   name: guid(kv.id, operatorObjectId, roles.kvSecretsOfficer)
   scope: kv
@@ -388,6 +473,7 @@ output appName string = app.name
 output acrName string = acr.name
 output acrLoginServer string = acr.properties.loginServer
 output openAiEndpoint string = 'https://${foundry.properties.customSubDomainName}.openai.azure.com/'
+output projectEndpoint string = projectEndpoint
 output searchEndpoint string = 'https://${search.name}.search.windows.net'
 output keyVaultUri string = kv.properties.vaultUri
 output sqlServer string = sql.properties.fullyQualifiedDomainName
