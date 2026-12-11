@@ -7,6 +7,7 @@ untrusted, and if it talks the model into a write, that attempt is blocked by po
 (writes are only allowed in the propose step) and logged. In the propose step the write still
 pauses for a human, and its arguments are validated before anything touches the database.
 """
+import asyncio
 import json
 import time
 import uuid
@@ -16,7 +17,7 @@ from agent_framework import Agent, Message
 from agent_framework.openai import OpenAIChatClient
 from opentelemetry import trace
 
-from . import approvals, grounding, invitations, rules, tools
+from . import approvals, grounding, invitations, rules, shields, tools
 from .config import credential, settings
 from .prompts import PROMPT_VERSION, PROPOSE, RESEARCH
 from .schema import Assessment
@@ -160,6 +161,9 @@ class Run:
                 t0 = time.perf_counter()
                 with tracer.start_as_current_span("biddesk.rules") as s:
                     facts = gather_facts(assessment)
+                    if settings.prompt_shields:
+                        facts["prompt_shield"] = await asyncio.to_thread(
+                            shields.screen_document, invitations.body(self.ctx.itb_id))
                     decision = rules.decide(assessment, facts)
                     s.set_attributes({"biddesk.recommendation": decision.recommendation,
                                       "biddesk.estimated_value_usd": decision.estimated_value_usd})

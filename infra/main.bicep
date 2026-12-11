@@ -384,6 +384,7 @@ resource auth 'Microsoft.App/containerApps/authConfigs@2024-03-01' = if (!empty(
 var roles = {
   openAiUser: '5e0bd9bd-7b93-4f28-af87-19fc36ad61bd' // framework path; Foundry docs steer new work to Foundry User
   foundryUser: '53ca6127-db72-4b80-b1b0-d745d6d5456d' // formerly "Azure AI User": create agent versions, run responses/conversations
+  cognitiveServicesUser: 'a97b65f3-24c7-4388-baec-2e87135dc908' // Content Safety (Prompt Shields) data plane
   kvSecretsUser: '4633458b-17de-408a-b874-0445c86b69e6'
   kvSecretsOfficer: 'b86a8fe4-44ce-4948-aee5-eccb2c155cd7'
   acrPull: '7f951dda-4ed3-4680-a7ca-43fe172d538d'
@@ -394,6 +395,14 @@ var roles = {
   searchIndexContributor: '8ebe5a00-799e-43f5-93ac-243d3dce84a7' // load documents
   searchServiceContributor: '7ca78c08-252a-4471-8644-bb5ff32d4ba0' // manage indexes, knowledge sources, knowledge bases
   contributor: 'b24988ac-6180-42a0-ab88-20f7382dd24c'
+}
+
+// The app screens each invitation with Prompt Shields (src/biddesk/shields.py). Content Safety calls
+// aren't covered by Cognitive Services OpenAI User, so the app needs Cognitive Services User here.
+resource appContentSafety 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(foundry.id, appId.id, roles.cognitiveServicesUser)
+  scope: foundry
+  properties: { principalId: appId.properties.principalId, principalType: 'ServicePrincipal', roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.cognitiveServicesUser) }
 }
 
 resource appOpenAi 'Microsoft.Authorization/roleAssignments@2022-04-01' = {

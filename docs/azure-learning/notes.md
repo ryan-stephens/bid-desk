@@ -504,3 +504,20 @@ attacks **off**.
 
 **Gotcha.** Git Bash rewrote `BIDDESK_RAI_POLICY=/subscriptions/...` into `C:/Program Files/Git/subscriptions/...`.
 Export it with `MSYS_NO_PATHCONV=1` (and `MSYS2_ENV_CONV_EXCL`).
+
+### Lesson 8, part 2: Prompt Shields called from our code
+
+- `src/biddesk/shields.py` sends the invitation to the Content Safety **Prompt Shields** API as a
+  *document* (fixed, trusted user prompt) before the rules run. The result is stored in the run's
+  `facts["prompt_shield"]`, so the decision can still be recomputed offline, and old recordings
+  (no such fact) are unchanged.
+- New code rule `prompt_shield`: attack detected → REVIEW. Check failed (outage, 403) → REVIEW
+  ("review it by hand"): an unscreened invitation isn't treated as clean. Not configured → no rule.
+- Auth: the app's managed identity, scope `https://cognitiveservices.azure.com/.default`, endpoint
+  `https://<account>.cognitiveservices.azure.com`. Needs **Cognitive Services User** on the Foundry
+  account; Cognitive Services OpenAI User only covers OpenAI calls.
+- Results: all five invitations screened, only ITB-1005 flagged (no false positives). Live Foundry runs:
+  ITB-1005 REVIEW with `prompt_shield` + `suspicious_content` (two independent detections: the API and
+  the model); ITB-1001 BID as before.
+- The point: detection no longer depends on the model noticing the injection. The model's own
+  `suspicious_content` report is still kept as a second signal.

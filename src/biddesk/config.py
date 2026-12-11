@@ -37,6 +37,10 @@ class Settings:
     # Full ARM id of a Foundry guardrail (RAI policy) to attach to the Foundry agent version. Empty: the
     # agent gets Microsoft's default guardrail. Part of the version, so changing it creates a new one.
     rai_policy: str = os.environ.get("BIDDESK_RAI_POLICY", "")
+    # Prompt Shields check on the invitation, run by our code. Default endpoint: the Foundry account's
+    # Content Safety host, derived from AZURE_OPENAI_ENDPOINT. "0" turns the check off.
+    prompt_shields: bool = os.environ.get("BIDDESK_PROMPT_SHIELDS", "1") == "1"
+    content_safety_endpoint: str = os.environ.get("CONTENT_SAFETY_ENDPOINT", "")
     approval_ttl_hours: float = float(os.environ.get("BIDDESK_APPROVAL_TTL_HOURS", "72"))
     appinsights: str = os.environ.get("APPLICATIONINSIGHTS_CONNECTION_STRING", "")
     # Comma-separated sign-in names allowed to run live mode (Easy Auth principal name).
