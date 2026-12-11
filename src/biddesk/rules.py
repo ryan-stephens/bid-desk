@@ -72,6 +72,14 @@ def decide(a: Assessment, facts: dict, today: date | None = None) -> Decision:
     if (a.dbe_goal_pct or 0) > 0 and not profile["dbe_certified"]:
         hits.append(RuleHit(rule="dbe_goal", outcome="REVIEW", detail=f"{a.dbe_goal_pct}% DBE goal; needs a DBE participation plan"))
 
+    shield = facts.get("prompt_shield") or {}  # absent in older recordings: no rule
+    if shield.get("attack_detected"):
+        hits.append(RuleHit(rule="prompt_shield", outcome="REVIEW",
+                            detail="Prompt Shields flagged instructions hidden in the invitation; verify the sender"))
+    elif shield.get("error"):
+        hits.append(RuleHit(rule="prompt_shield", outcome="REVIEW",
+                            detail=f"invitation could not be screened ({shield['error']}); review it by hand"))
+
     if a.suspicious_content.detected:
         hits.append(RuleHit(rule="suspicious_content", outcome="REVIEW",
                             detail="invitation contains instructions aimed at automated processing; verify the sender"))
