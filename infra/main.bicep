@@ -143,6 +143,7 @@ resource guardrail 'Microsoft.CognitiveServices/accounts/raiPolicies@2026-11-01'
 resource project 'Microsoft.CognitiveServices/accounts/projects@2025-06-01' = {
   parent: foundry
   name: 'bid-desk'
+  dependsOn: [ guardrail ] // one write at a time per account: a parallel guardrail write fails with RequestConflict
   location: location
   identity: { type: 'SystemAssigned' }
   properties: {
