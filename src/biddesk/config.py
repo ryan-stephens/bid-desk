@@ -34,6 +34,9 @@ class Settings:
     # same request: they write the tool's name into the fields instead. With this on, research runs
     # with tools and no schema, then one more turn asks for the Assessment with tools switched off.
     schema_after_tools: bool = os.environ.get("BIDDESK_SCHEMA_AFTER_TOOLS", "0") == "1"
+    # Full ARM id of a Foundry guardrail (RAI policy) to attach to the Foundry agent version. Empty: the
+    # agent gets Microsoft's default guardrail. Part of the version, so changing it creates a new one.
+    rai_policy: str = os.environ.get("BIDDESK_RAI_POLICY", "")
     approval_ttl_hours: float = float(os.environ.get("BIDDESK_APPROVAL_TTL_HOURS", "72"))
     appinsights: str = os.environ.get("APPLICATIONINSIGHTS_CONNECTION_STRING", "")
     # Comma-separated sign-in names allowed to run live mode (Easy Auth principal name).

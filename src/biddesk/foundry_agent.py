@@ -57,9 +57,12 @@ def assessment_schema() -> dict:
 
 def definition_spec() -> dict:
     """Plain-dict form of the definition: hashed to decide whether a new version is needed."""
-    return {"model": settings.chat_model, "instructions": RESEARCH, "temperature": settings.temperature,
+    spec = {"model": settings.chat_model, "instructions": RESEARCH, "temperature": settings.temperature,
             "tools": tool_schemas(),
             "text_format": {"name": "assessment", "schema": assessment_schema()}}
+    if settings.rai_policy:  # only when set, so existing versions keep their hash
+        spec["rai_policy"] = settings.rai_policy
+    return spec
 
 
 def definition_hash(spec: dict | None = None) -> str:
@@ -69,7 +72,8 @@ def definition_hash(spec: dict | None = None) -> str:
 
 def agent_definition():
     from azure.ai.projects.models import (
-        FunctionTool, PromptAgentDefinition, PromptAgentDefinitionTextOptions, TextResponseFormatJsonSchema,
+        FunctionTool, PromptAgentDefinition, PromptAgentDefinitionTextOptions, RaiConfig,
+        TextResponseFormatJsonSchema,
     )
     spec = definition_spec()
     return PromptAgentDefinition(
@@ -83,6 +87,9 @@ def agent_definition():
         # Structured output is part of the version: every final message from this agent is an Assessment.
         text=PromptAgentDefinitionTextOptions(format=TextResponseFormatJsonSchema(
             name="assessment", schema=spec["text_format"]["schema"], strict=True)),
+        # Guardrail (RAI policy) by full ARM id; the service rejects a bare name, and a policy that
+        # doesn't exist fails open. None = Microsoft's default guardrail.
+        rai_config=RaiConfig(rai_policy_name=spec["rai_policy"]) if spec.get("rai_policy") else None,
     )
 
 

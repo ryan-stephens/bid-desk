@@ -112,6 +112,34 @@ resource foundry 'Microsoft.CognitiveServices/accounts@2025-06-01' = {
   }
 }
 
+// Guardrail (RAI policy) for the triage agent: Microsoft's DefaultV2 controls plus Prompt Shields
+// document-attack detection at user input and on tool responses (PostToolCall). Attached to the agent
+// version by the app (BIDDESK_RAI_POLICY). Tool-response screening only covers Foundry-run tools
+// (AI Search, OpenAPI, Functions...), not our function tools, so code still checks invitation text.
+var harmFilters = [for i in range(0, 8): {
+  name: ['Hate', 'Sexual', 'Violence', 'Selfharm'][i / 2]
+  source: i % 2 == 0 ? 'Prompt' : 'Completion'
+  blocking: true
+  enabled: true
+  severityThreshold: 'Medium'
+}]
+
+resource guardrail 'Microsoft.CognitiveServices/accounts/raiPolicies@2026-11-01' = {
+  parent: foundry
+  name: 'biddesk-guardrail'
+  properties: {
+    basePolicyName: 'Microsoft.DefaultV2'
+    mode: 'Blocking'
+    contentFilters: concat(harmFilters, [
+      { name: 'Jailbreak', source: 'Prompt', blocking: true, enabled: true }
+      { name: 'Indirect Attack', source: 'Prompt', blocking: true, enabled: true }
+      { name: 'Indirect Attack', source: 'PostToolCall', blocking: true, enabled: true }
+      { name: 'Protected Material Text', source: 'Completion', blocking: true, enabled: true }
+      { name: 'Protected Material Code', source: 'Completion', blocking: false, enabled: true }
+    ])
+  }
+}
+
 resource project 'Microsoft.CognitiveServices/accounts/projects@2025-06-01' = {
   parent: foundry
   name: 'bid-desk'
@@ -318,6 +346,7 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = {
             { name: 'SEARCH_INDEX', value: 'specs' }
             { name: 'FOUNDRY_PROJECT_ENDPOINT', value: projectEndpoint }
             { name: 'BIDDESK_AGENT_BACKEND', value: agentBackend }
+            { name: 'BIDDESK_RAI_POLICY', value: guardrail.id }
           ]
         }
       ]
