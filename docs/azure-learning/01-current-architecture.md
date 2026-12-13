@@ -72,7 +72,7 @@ research (agent + read tools) -> grounding (code) -> facts + rules (code) -> pro
 | Azure AI Search | **Admin API key**, fetched at startup from Key Vault with the MI, held in memory | Free tier; the repo says it has no Entra data-plane auth (re-verify when moving off Free). **Corrected in Lesson 4: wrong.** RBAC data-plane auth works on every tier, Free included; the app now uses Entra (Search Index Data Reader) |
 | Key Vault | MI, RBAC mode, role **Key Vault Secrets User** | Holds `search-admin-key` and `easyauth-client-secret` |
 | App Insights | MI (`configure_azure_monitor(credential=...)`), local auth disabled | Role: Monitoring Metrics Publisher |
-| ACR | MI pull (AcrPull), admin user disabled | |
+| Image registry | Public ghcr.io package, anonymous pull | Replaced ACR Basic (~$5/month, the whole budget) in Dec 2026 |
 | GitHub Actions → Azure | **OIDC federated credential** on `id-biddesk-deploy`, no client secret | Scoped Contributor on the app + env only |
 | Users → live mode | Container Apps Easy Auth (Entra) + `LIVE_USERS` allow-list + 15 runs/day | Client secret is a Key Vault reference |
 
@@ -85,11 +85,11 @@ No secrets are in code, config or git; `.deploy-outputs.json` holds endpoints on
   - `infra/main.bicep` (app): Foundry account (`kind: AIServices`, `allowProjectManagement: true`)
     **plus a Foundry project `bid-desk` that the app never uses**; `gpt-4.1-mini` (2025-04-14, pinned,
     30K TPM) and `text-embedding-3-small` deployments; AI Search Free; SQL free offer; Key Vault;
-    ACR; Container Apps; Log Analytics with a 0.2 GB/day cap; App Insights; identities and RBAC.
+    Container Apps (image from public ghcr.io); Log Analytics with a 0.2 GB/day cap; App Insights; identities and RBAC.
   - `infra/guard/`: $5 budget → action group → Automation runbook kill switch.
   - Applied by `scripts/deploy-app.sh` (purges soft-deleted vault and AI accounts first).
 - **CI/CD: GitHub Actions** (`.github/workflows/ci-cd.yml`): pytest, offline eval gates, Bicep build;
-  on `main`, build and push to ACR, new revision, smoke test against the replay API, automatic
+  on `main`, build and push to ghcr.io (fails before deploying if the package is not public), new revision, smoke test against the replay API, automatic
   traffic rollback, deactivate old revisions. `demo-scale.yml` toggles minReplicas.
 - **Tracing: OpenTelemetry → Application Insights** through `azure-monitor-opentelemetry`, plus
   Agent Framework's `enable_instrumentation(enable_sensitive_data=False)`. Custom spans

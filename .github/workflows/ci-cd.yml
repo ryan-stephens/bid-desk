@@ -35,6 +35,7 @@ jobs:
     permissions:
       id-token: write   # OIDC: GitHub mints a token that Entra trusts for id-biddesk-deploy. No stored secret.
       contents: read
+      packages: write   # push the image to ghcr.io with GITHUB_TOKEN
     env:
       RG: rg-biddesk
       APP: ca-biddesk
@@ -46,15 +47,24 @@ jobs:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
-      - name: Build and push image
+      - name: Build and push image to ghcr.io (public package, so no registry bill and no pull credentials)
         run: |
           TAG=${GITHUB_SHA::7}
-          az acr login -n "${{ vars.ACR_NAME }}"
-          IMAGE="${{ vars.ACR_NAME }}.azurecr.io/biddesk:$TAG"
-          docker build -t "$IMAGE" .
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/biddesk:$TAG"
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker build --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" -t "$IMAGE" .
           docker push "$IMAGE"
           echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
           echo "TAG=$TAG" >> "$GITHUB_ENV"
+      - name: Check the image is publicly pullable (before touching the app)
+        # Container Apps pulls anonymously. A new ghcr package starts private and GitHub has no API to
+        # change that: Package settings -> Change visibility -> Public, once. Until then, stop here.
+        run: |
+          docker logout ghcr.io
+          if ! docker manifest inspect "$IMAGE" >/dev/null 2>&1; then
+            echo "::error::$IMAGE is not public. Make the 'biddesk' package public in GitHub (package settings), then re-run this job."
+            exit 1
+          fi
       - name: Deploy new revision
         run: |
           PREV=$(az containerapp revision list -n $APP -g $RG --query "[?properties.trafficWeight>\`0\`].name | [0]" -o tsv)
