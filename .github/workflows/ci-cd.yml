@@ -50,7 +50,7 @@ jobs:
       - name: Build and push image to ghcr.io (public package, so no registry bill and no pull credentials)
         run: |
           TAG=${GITHUB_SHA::7}
-          IMAGE="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/biddesk:$TAG"
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}:$TAG"   # named after the repo, as in the GitHub docs
           echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
           docker build --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" -t "$IMAGE" .
           docker push "$IMAGE"
@@ -62,7 +62,7 @@ jobs:
         run: |
           docker logout ghcr.io
           if ! docker manifest inspect "$IMAGE" >/dev/null 2>&1; then
-            echo "::error::$IMAGE is not public. Make the 'biddesk' package public in GitHub (package settings), then re-run this job."
+            echo "::error::$IMAGE is not public. Make the 'bid-desk' package public in GitHub (package settings), then re-run this job."
             exit 1
           fi
       - name: Deploy new revision
