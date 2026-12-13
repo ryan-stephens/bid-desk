@@ -274,15 +274,6 @@ resource sqlOperator 'Microsoft.Sql/servers/firewallRules@2023-08-01-preview' = 
   properties: { startIpAddress: operatorIp, endIpAddress: operatorIp }
 }
 
-// ---------- Container Registry ----------
-resource acr 'Microsoft.ContainerRegistry/registries@2023-07-01' = {
-  name: 'crbiddesk${suffix}'
-  location: location
-  tags: tags
-  sku: { name: 'Basic' }
-  properties: { adminUserEnabled: false } // pulls and pushes use Entra identities only
-}
-
 // ---------- Container Apps ----------
 resource cae 'Microsoft.App/managedEnvironments@2024-03-01' = {
   name: 'cae-biddesk'
@@ -318,7 +309,7 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = {
         targetPort: 8000
         traffic: [ { latestRevision: true, weight: 100 } ]
       }
-      registries: [ { server: acr.properties.loginServer, identity: appId.id } ]
+      // No registries entry: the image is a public ghcr.io package (an ACR Basic registry was ~$5/month).
       // Key Vault reference: the platform fetches the secret with the app's managed identity.
       secrets: empty(authClientId) ? [] : [
         { name: 'microsoft-provider-authentication-secret', keyVaultUrl: '${kv.properties.vaultUri}secrets/easyauth-client-secret', identity: appId.id }
@@ -354,7 +345,6 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = {
       scale: { minReplicas: minReplicas, maxReplicas: 1 } // one replica caps concurrent load
     }
   }
-  dependsOn: [ acrPull ]
 }
 
 // Built-in auth: anonymous visitors still reach the replay UI; live endpoints check the signed-in
@@ -387,8 +377,6 @@ var roles = {
   cognitiveServicesUser: 'a97b65f3-24c7-4388-baec-2e87135dc908' // Content Safety (Prompt Shields) data plane
   kvSecretsUser: '4633458b-17de-408a-b874-0445c86b69e6'
   kvSecretsOfficer: 'b86a8fe4-44ce-4948-aee5-eccb2c155cd7'
-  acrPull: '7f951dda-4ed3-4680-a7ca-43fe172d538d'
-  acrPush: '8311e382-0749-4cb8-b61a-304f252e45ec'
   metricsPublisher: '3913510d-42f4-4e42-8a64-420c390055eb'
   logAnalyticsReader: '73c42c96-874c-492b-b04d-ab87d138a893'
   searchIndexReader: '1407120a-92aa-4202-b7e9-c0e197c71c8f' // query indexes and retrieve from knowledge bases
@@ -415,12 +403,6 @@ resource appKv 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
   name: guid(kv.id, appId.id, roles.kvSecretsUser)
   scope: kv
   properties: { principalId: appId.properties.principalId, principalType: 'ServicePrincipal', roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.kvSecretsUser) }
-}
-
-resource acrPull 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  name: guid(acr.id, appId.id, roles.acrPull)
-  scope: acr
-  properties: { principalId: appId.properties.principalId, principalType: 'ServicePrincipal', roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.acrPull) }
 }
 
 resource appMetrics 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
@@ -455,12 +437,6 @@ resource projectMetrics 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
   name: guid(appi.id, project.id, roles.metricsPublisher)
   scope: appi
   properties: { principalId: project.identity.principalId, principalType: 'ServicePrincipal', roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.metricsPublisher) }
-}
-
-resource deployPush 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  name: guid(acr.id, deployId.id, roles.acrPush)
-  scope: acr
-  properties: { principalId: deployId.properties.principalId, principalType: 'ServicePrincipal', roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.acrPush) }
 }
 
 // The pipeline may update this one container app, nothing else in the group.
@@ -527,8 +503,6 @@ resource opKv 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
 
 output appUrl string = 'https://${app.properties.configuration.ingress.fqdn}'
 output appName string = app.name
-output acrName string = acr.name
-output acrLoginServer string = acr.properties.loginServer
 output openAiEndpoint string = 'https://${foundry.properties.customSubDomainName}.openai.azure.com/'
 output projectEndpoint string = projectEndpoint
 output searchEndpoint string = 'https://${search.name}.search.windows.net'
